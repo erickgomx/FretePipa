@@ -234,7 +234,16 @@ export function ScannerPromaxModal({
 
       // Detecta tipo de carga e sugere viagens
       const temRetornaveis = entregasProcessadas.some(e => e.selecionado && e.temRetornavel);
-      const tipoCargaDetectado: TipoCarga = temRetornaveis ? 'retornavel' : 'descartavel';
+      const temDescartaveis = entregasProcessadas.some(e => e.selecionado && !e.temRetornavel);
+
+      let tipoCargaDetectado: TipoCarga = 'retornavel';
+      if (temRetornaveis && temDescartaveis) {
+        tipoCargaDetectado = 'mista';
+      } else if (temRetornaveis) {
+        tipoCargaDetectado = 'retornavel';
+      } else {
+        tipoCargaDetectado = 'descartavel';
+      }
       setTipoCarga(tipoCargaDetectado);
 
       // Peso total dos clientes de Pipa
@@ -242,8 +251,8 @@ export function ScannerPromaxModal({
         .filter(e => e.selecionado)
         .reduce((acc, e) => acc + (e.pesoKg || 0), 0);
 
-      // Regra de sugestão binária: 4 viagens para retornável, 2 para descartável
-      let viagensSugeridas = temRetornaveis ? 4 : 2;
+      // Regra de sugestão: 4 viagens para retornável ou mista, 2 para descartável
+      let viagensSugeridas = (tipoCargaDetectado === 'retornavel' || tipoCargaDetectado === 'mista') ? 4 : 2;
       if (pesoPipa > 1800) {
         viagensSugeridas = Math.max(viagensSugeridas, Math.ceil(pesoPipa / 900));
       }
@@ -531,7 +540,66 @@ export function ScannerPromaxModal({
               </div>
             </div>
 
-            {/* LINHA 2: STEPPER GIGANTE DE VIAGENS SUGERIDAS */}
+            {/* LINHA 2: TIPO DE CARGA SELETOR */}
+            <div>
+              <label className="block text-[11px] font-bold text-zinc-400 uppercase mb-1">
+                Tipo de Carga
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    dispararVibracao(25);
+                    setTipoCarga('retornavel');
+                    setQuantidadeViagens(4);
+                  }}
+                  className={`flex flex-col items-center justify-center gap-1 p-2 rounded-xl border text-xs font-bold transition ${
+                    tipoCarga === 'retornavel'
+                      ? 'bg-amber-950/70 border-amber-500 text-amber-300 ring-1 ring-amber-500'
+                      : 'bg-[#101013] border-zinc-800 text-zinc-400'
+                  }`}
+                >
+                  <Beer className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Retornável (4v)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    dispararVibracao(25);
+                    setTipoCarga('descartavel');
+                    setQuantidadeViagens(2);
+                  }}
+                  className={`flex flex-col items-center justify-center gap-1 p-2 rounded-xl border text-xs font-bold transition ${
+                    tipoCarga === 'descartavel'
+                      ? 'bg-sky-950/70 border-sky-500 text-sky-300 ring-1 ring-sky-500'
+                      : 'bg-[#101013] border-zinc-800 text-zinc-400'
+                  }`}
+                >
+                  <Package className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Descartável (2v)</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    dispararVibracao(25);
+                    setTipoCarga('mista');
+                    setQuantidadeViagens(4);
+                  }}
+                  className={`flex flex-col items-center justify-center gap-1 p-2 rounded-xl border text-xs font-bold transition ${
+                    tipoCarga === 'mista'
+                      ? 'bg-purple-950/70 border-purple-500 text-purple-300 ring-1 ring-purple-500'
+                      : 'bg-[#101013] border-zinc-800 text-zinc-400'
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5 text-purple-400" />
+                  <span>Mista (4v)</span>
+                </button>
+              </div>
+            </div>
+
+            {/* LINHA 3: STEPPER GIGANTE DE VIAGENS SUGERIDAS */}
             <div className="bg-[#121215] border border-zinc-800 p-3 rounded-2xl">
               <div className="flex items-center justify-between mb-1.5">
                 <span className="text-xs font-bold text-zinc-300 uppercase">

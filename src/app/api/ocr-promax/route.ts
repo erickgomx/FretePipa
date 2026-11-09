@@ -76,8 +76,8 @@ REGRAS DE LEITURA PARA MÚLTIPLAS FOLHAS:
 
     const promptText = 'Analise a imagem da folha Promax anexa e extraia todos os dados de entregas conforme as regras.';
 
-    // Invoca Gemini (gemini-3.8-flash com fallback sequencial) com Structured Outputs JSON
-    const modelCandidates = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'];
+    // Invoca Gemini Vision (gemini-3.8-flash com fallbacks modernos) com Structured Outputs JSON
+    const modelCandidates = ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'];
     let response: any = null;
     let ultimoErro: any = null;
 

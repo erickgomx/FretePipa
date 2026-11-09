@@ -137,7 +137,7 @@ export function sugerirQuantidadeViagens(
   tipoCarga: TipoCarga,
   pesoPipaKg?: number
 ): number {
-  let baseViagens = tipoCarga === 'retornavel' ? 4 : 2;
+  let baseViagens = (tipoCarga === 'retornavel' || tipoCarga === 'mista') ? 4 : 2;
 
   if (pesoPipaKg && pesoPipaKg > 1500) {
     // Estimativa de ~900kg por viagem em veículo leve

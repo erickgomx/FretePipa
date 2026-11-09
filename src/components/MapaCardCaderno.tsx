@@ -1,23 +1,22 @@
 'use client';
 
-import React, { useState } from 'react';
+import React from 'react';
 import {
   MapaEntrega,
   formatarMoeda,
 } from '@/types/domain';
-import { atualizarViagensMapa, excluirMapa } from '@/services/mapaService';
+import { excluirMapa } from '@/services/mapaService';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '@/db/localDb';
 import {
   Truck,
   Calendar,
   Hash,
-  Minus,
-  Plus,
   Trash2,
   Edit3,
   Beer,
   Package,
+  Layers,
 } from 'lucide-react';
 
 interface MapaCardCadernoProps {
@@ -33,8 +32,6 @@ export function MapaCardCaderno({
   posicaoNoDia,
   totalNoDia,
 }: MapaCardCadernoProps) {
-  const [isUpdating, setIsUpdating] = useState<boolean>(false);
-
   // Busca nomes dos estabelecimentos correspondentes aos códigos no catálogo local
   const catalogoNomes = useLiveQuery(async () => {
     const mapaNomes: Record<string, string> = {};
@@ -55,22 +52,6 @@ export function MapaCardCaderno({
   const dispararVibracao = (duracao: number = 40) => {
     if (typeof window !== 'undefined' && navigator.vibrate) {
       navigator.vibrate(duracao);
-    }
-  };
-
-  // Ajuste rápido de viagens (+ / -) direto no card
-  const handleAlterarViagens = async (delta: number) => {
-    const novaQuantidade = mapa.quantidadeViagens + delta;
-    if (novaQuantidade < 1 || isUpdating) return;
-
-    dispararVibracao(50);
-    setIsUpdating(true);
-    try {
-      await atualizarViagensMapa(mapa.id, novaQuantidade);
-    } catch (err) {
-      console.error('Erro ao ajustar viagens:', err);
-    } finally {
-      setIsUpdating(false);
     }
   };
 
@@ -131,7 +112,12 @@ export function MapaCardCaderno({
 
         {/* Badges de Carga e Ações */}
         <div className="flex items-center gap-2">
-          {mapa.tipoCarga === 'retornavel' ? (
+          {mapa.tipoCarga === 'mista' ? (
+            <span className="flex items-center gap-1 bg-purple-950/60 border border-purple-700/50 text-purple-300 text-[11px] font-bold px-2 py-1 rounded-lg">
+              <Layers className="w-3.5 h-3.5 text-purple-400" />
+              Mista
+            </span>
+          ) : mapa.tipoCarga === 'retornavel' ? (
             <span className="flex items-center gap-1 bg-amber-950/60 border border-amber-700/50 text-amber-300 text-[11px] font-bold px-2 py-1 rounded-lg">
               <Beer className="w-3.5 h-3.5 text-amber-400" />
               Retornável
@@ -146,7 +132,7 @@ export function MapaCardCaderno({
           {onEditar && (
             <button
               onClick={() => onEditar(mapa)}
-              title="Editar Códigos e Dados"
+              title="Editar Viagens e Dados"
               className="p-2 text-zinc-400 hover:text-white bg-zinc-800/80 active:bg-zinc-700 rounded-lg transition"
             >
               <Edit3 className="w-4 h-4" />
@@ -177,7 +163,8 @@ export function MapaCardCaderno({
         {mapa.codigosClientes && mapa.codigosClientes.length > 0 ? (
           <div className="grid grid-cols-2 gap-2 text-xs">
             {mapa.codigosClientes.map((codigo, idx) => {
-              const nomeBar = catalogoNomes ? catalogoNomes[codigo] : undefined;
+              const detalhe = mapa.clientesDetalhados?.find(d => d.codigo === codigo);
+              const nomeBar = (catalogoNomes && catalogoNomes[codigo]) || detalhe?.nome;
               return (
                 <div
                   key={`${codigo}-${idx}`}
@@ -186,8 +173,8 @@ export function MapaCardCaderno({
                   <span className="font-mono font-bold text-amber-400 bg-amber-950/40 border border-amber-800/40 px-1.5 py-0.5 rounded text-[11px] shrink-0">
                     {codigo}
                   </span>
-                  <span className="text-zinc-200 font-medium truncate leading-tight text-[11px] pt-0.5">
-                    {nomeBar || 'Pipa Bar/Rest'}
+                  <span className="text-zinc-200 font-medium truncate leading-tight text-[11px] pt-0.5" title={nomeBar || `Cliente ${codigo}`}>
+                    {nomeBar || `Cliente ${codigo}`}
                   </span>
                 </div>
               );
@@ -206,7 +193,7 @@ export function MapaCardCaderno({
         )}
       </div>
 
-      {/* RODAPÉ DO CARTÃO (TOTALIZADOR DESTACADO + STEPPER TÁTIL GIGANTE) */}
+      {/* RODAPÉ DO CARTÃO (TOTALIZADOR DESTACADO + BOTÃO EDITAR VIAGENS) */}
       <div className="bg-[#131316] border-t border-[#27272A] p-3 flex items-center justify-between gap-3">
         {/* Totalizador Financeiro */}
         <div>
@@ -223,32 +210,20 @@ export function MapaCardCaderno({
           </div>
         </div>
 
-        {/* Stepper Gigante [-] [+] com altura mínima e feedback tátil */}
-        <div className="flex items-center gap-1.5 bg-[#202025] border border-zinc-700/60 rounded-xl p-1">
+        {/* Botão de Edição Seguro (Elimina acionamento acidental direto no painel) */}
+        {onEditar && (
           <button
             type="button"
-            disabled={mapa.quantidadeViagens <= 1 || isUpdating}
-            onClick={() => handleAlterarViagens(-1)}
-            aria-label="Diminuir uma viagem"
-            className="w-12 h-12 flex items-center justify-center bg-zinc-800 hover:bg-zinc-700 active:bg-zinc-600 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold rounded-lg transition-transform active:scale-90"
+            onClick={() => {
+              dispararVibracao(35);
+              onEditar(mapa);
+            }}
+            className="flex items-center gap-1.5 bg-zinc-800/90 hover:bg-zinc-700 active:bg-zinc-600 text-zinc-200 border border-zinc-700 font-bold text-xs px-3.5 py-2.5 rounded-xl transition active:scale-95 shadow-sm"
           >
-            <Minus className="w-5 h-5 text-amber-300" />
+            <Edit3 className="w-3.5 h-3.5 text-amber-400" />
+            <span>Editar Viagens</span>
           </button>
-
-          <span className="w-9 text-center font-black text-lg text-white font-mono">
-            {mapa.quantidadeViagens}
-          </span>
-
-          <button
-            type="button"
-            disabled={isUpdating}
-            onClick={() => handleAlterarViagens(1)}
-            aria-label="Aumentar uma viagem"
-            className="w-12 h-12 flex items-center justify-center bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 disabled:opacity-40 text-white font-bold rounded-lg transition-transform active:scale-90 shadow-md shadow-emerald-950/40"
-          >
-            <Plus className="w-5 h-5 text-white" />
-          </button>
-        </div>
+        )}
       </div>
     </article>
   );

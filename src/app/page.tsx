@@ -99,13 +99,14 @@ export default function CadernoPage() {
     return grupos.sort((a, b) => b.dataIso.localeCompare(a.dataIso));
   }, [mapas, hojeIso]);
 
-  // Consulta reativa dos acumulados de Hoje e da Quinzena Aberta
+  // Consulta reativa dos acumulados de Hoje e da Quinzena Aberta calculados diretamente dos mapas ativos
   const metricas = useLiveQuery(async () => {
     try {
-      const mapasHoje = await db.mapas
-        .filter(m => !m.deletado && m.dataOperacao === hojeIso)
+      const todosMapasAtivos = await db.mapas
+        .filter(m => !m.deletado)
         .toArray();
 
+      const mapasHoje = todosMapasAtivos.filter(m => m.dataOperacao === hojeIso);
       const viagensHoje = mapasHoje.reduce((acc, m) => acc + m.quantidadeViagens, 0);
       const valorHojeCentavos = mapasHoje.reduce((acc, m) => acc + m.valorTotalCentavos, 0);
       const caminhoesHoje = mapasHoje.length;
@@ -114,13 +115,28 @@ export default function CadernoPage() {
         .filter(q => q.status === 'aberta' && hojeIso >= q.dataInicio && hojeIso <= q.dataFim)
         .first();
 
+      let totalQuinzenaViagens = 0;
+      let totalQuinzenaCentavos = 0;
+      const tituloQuinzena = quinzenaAberta?.titulo || 'Quinzena Atual';
+
+      if (quinzenaAberta) {
+        const mapasDaQuinzena = todosMapasAtivos.filter(
+          m => m.quinzenaId === quinzenaAberta.id || (m.dataOperacao >= quinzenaAberta.dataInicio && m.dataOperacao <= quinzenaAberta.dataFim)
+        );
+        totalQuinzenaViagens = mapasDaQuinzena.reduce((acc, m) => acc + m.quantidadeViagens, 0);
+        totalQuinzenaCentavos = mapasDaQuinzena.reduce((acc, m) => acc + m.valorTotalCentavos, 0);
+      } else {
+        totalQuinzenaViagens = viagensHoje;
+        totalQuinzenaCentavos = valorHojeCentavos;
+      }
+
       return {
         viagensHoje,
         valorHojeCentavos,
         caminhoesHoje,
-        totalQuinzenaViagens: quinzenaAberta?.totalViagens || 0,
-        totalQuinzenaCentavos: quinzenaAberta?.valorTotalCentavos || 0,
-        tituloQuinzena: quinzenaAberta?.titulo || 'Quinzena Atual',
+        totalQuinzenaViagens,
+        totalQuinzenaCentavos,
+        tituloQuinzena,
       };
     } catch {
       return {

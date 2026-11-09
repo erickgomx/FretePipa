@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '@/db/localDb';
 import {
@@ -29,6 +29,7 @@ import {
   Calendar,
   Beer,
   Package,
+  Layers,
   Sparkles,
 } from 'lucide-react';
 
@@ -59,6 +60,25 @@ export function FormularioMapaModal({
   const inputCodigoRef = useRef<HTMLInputElement>(null);
 
   const motoristasSugeridos = ['DIOGO', 'PAULO', 'MARCOS', 'ERISVALDO'];
+
+  // Busca todos os clientes do catálogo local para vincular código ao nome do cliente
+  const todosClientesCatalogo = useLiveQuery(async () => {
+    try {
+      return await db.catalogoClientes.filter(c => !c.deletado).toArray();
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const mapaNomesClientes = useMemo(() => {
+    const mapa = new Map<string, string>();
+    if (todosClientesCatalogo) {
+      for (const c of todosClientesCatalogo) {
+        mapa.set(c.codigo, c.nome);
+      }
+    }
+    return mapa;
+  }, [todosClientesCatalogo]);
 
   // Busca outros mapas já cadastrados na mesma data para controle de múltiplos caminhões
   const outrosMapasNoDia = useLiveQuery(async () => {
@@ -97,7 +117,6 @@ export function FormularioMapaModal({
       } else {
         const ultMotorista = await obterUltimoMotorista();
         setMotorista(ultMotorista);
-        // Default inicial retornável = 4 viagens
         setQuantidadeViagens(4);
       }
     }
@@ -119,6 +138,8 @@ export function FormularioMapaModal({
         setQuantidadeViagens(2);
       } else if (tipo === 'retornavel') {
         setQuantidadeViagens(4);
+      } else if (tipo === 'mista') {
+        setQuantidadeViagens(4);
       }
     }
   };
@@ -130,7 +151,7 @@ export function FormularioMapaModal({
   };
 
   // Adiciona código digitado ou lote de códigos colados
-  const handleAdicionarCodigo = (texto: string) => {
+  const handleAdicionarCodigo = useCallback((texto: string) => {
     if (!texto.trim()) return;
 
     // Divide por espaços, vírgulas, ponto e vírgula ou quebras de linha
@@ -153,7 +174,19 @@ export function FormularioMapaModal({
     });
 
     setInputCodigo('');
-  };
+  }, []);
+
+  // Debounce de 2 segundos: se o usuário digitar o código e passar 2s sem alterar, adiciona automaticamente
+  useEffect(() => {
+    const limpo = inputCodigo.trim();
+    if (!limpo) return;
+
+    const timer = setTimeout(() => {
+      handleAdicionarCodigo(limpo);
+    }, 2000);
+
+    return () => clearTimeout(timer);
+  }, [inputCodigo, handleAdicionarCodigo]);
 
   // Remove chip de código
   const handleRemoverCodigo = (codigoParaRemover: string) => {
@@ -172,9 +205,14 @@ export function FormularioMapaModal({
   };
 
   // Submissão do formulário
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     setErroValidacao(null);
+
+    // Se houver algum código ainda no input, adiciona antes de salvar
+    if (inputCodigo.trim()) {
+      handleAdicionarCodigo(inputCodigo.trim());
+    }
 
     if (!numeroMapa.trim()) {
       setErroValidacao('Informe o número do mapa.');
@@ -190,6 +228,18 @@ export function FormularioMapaModal({
     setIsSalvando(true);
 
     try {
+      // Mescla códigos de clientes com nomes e dados do catálogo local
+      const clientesDetalhados = codigosClientes.map(codigo => {
+        const c = todosClientesCatalogo?.find(cli => cli.codigo === codigo);
+        return {
+          codigo,
+          nome: c ? c.nome : `Cliente ${codigo}`,
+          endereco: c?.endereco,
+          bairro: c?.bairro || 'PIPA',
+          temRetornavel: tipoCarga === 'retornavel' || tipoCarga === 'mista',
+        };
+      });
+
       if (mapaParaEditar) {
         await atualizarMapa({
           id: mapaParaEditar.id,
@@ -200,6 +250,7 @@ export function FormularioMapaModal({
           quantidadeViagens,
           valorUnitarioCentavos: tarifaUnitarioCentavos,
           codigosClientes,
+          clientesDetalhados,
           observacoes: observacoes.trim(),
         });
         aoSalvarSucesso({
@@ -211,6 +262,7 @@ export function FormularioMapaModal({
           quantidadeViagens,
           valorTotalCentavos: calcularTotalCentavos(quantidadeViagens, tarifaUnitarioCentavos),
           codigosClientes,
+          clientesDetalhados,
           observacoes: observacoes.trim(),
         });
       } else {
@@ -222,6 +274,7 @@ export function FormularioMapaModal({
           quantidadeViagens,
           valorUnitarioCentavos: tarifaUnitarioCentavos,
           codigosClientes,
+          clientesDetalhados,
           observacoes: observacoes.trim(),
         });
         aoSalvarSucesso(novo);
@@ -375,36 +428,58 @@ export function FormularioMapaModal({
             </div>
           </div>
 
-          {/* LINHA 3: TIPO DE CARGA (SUGESTÃO BINÁRIA) */}
+          {/* LINHA 3: TIPO DE CARGA (RETORNÁVEL / DESCARTÁVEL / MISTA) */}
           <div>
             <label className="block text-xs font-bold text-zinc-300 mb-1.5 uppercase tracking-wide">
               Tipo de Carga
             </label>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={() => handleSelecionarTipoCarga('retornavel')}
-                className={`flex items-center justify-center gap-2 p-3 rounded-xl border text-xs font-bold transition min-h-[48px] ${
+                className={`flex flex-col items-center justify-center gap-1.5 p-2.5 rounded-xl border text-xs font-bold transition min-h-[56px] text-center ${
                   tipoCarga === 'retornavel'
-                    ? 'bg-amber-950/70 border-amber-600 text-amber-300 shadow-md'
+                    ? 'bg-amber-950/70 border-amber-500 text-amber-300 shadow-md ring-1 ring-amber-500'
                     : 'bg-[#101013] border-zinc-800 text-zinc-400 active:bg-zinc-800'
                 }`}
               >
-                <Beer className="w-4 h-4 text-amber-400" />
-                <span>Retornável (Sugere 4v)</span>
+                <div className="flex items-center gap-1.5">
+                  <Beer className="w-4 h-4 text-amber-400" />
+                  <span>Retornável</span>
+                </div>
+                <span className="text-[10px] text-zinc-400 font-normal">Grade (4v)</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => handleSelecionarTipoCarga('descartavel')}
-                className={`flex items-center justify-center gap-2 p-3 rounded-xl border text-xs font-bold transition min-h-[48px] ${
+                className={`flex flex-col items-center justify-center gap-1.5 p-2.5 rounded-xl border text-xs font-bold transition min-h-[56px] text-center ${
                   tipoCarga === 'descartavel'
-                    ? 'bg-sky-950/70 border-sky-600 text-sky-300 shadow-md'
+                    ? 'bg-sky-950/70 border-sky-500 text-sky-300 shadow-md ring-1 ring-sky-500'
                     : 'bg-[#101013] border-zinc-800 text-zinc-400 active:bg-zinc-800'
                 }`}
               >
-                <Package className="w-4 h-4 text-sky-400" />
-                <span>Descartável (Sugere 2v)</span>
+                <div className="flex items-center gap-1.5">
+                  <Package className="w-4 h-4 text-sky-400" />
+                  <span>Descartável</span>
+                </div>
+                <span className="text-[10px] text-zinc-400 font-normal">Lata/Pet (2v)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleSelecionarTipoCarga('mista')}
+                className={`flex flex-col items-center justify-center gap-1.5 p-2.5 rounded-xl border text-xs font-bold transition min-h-[56px] text-center ${
+                  tipoCarga === 'mista'
+                    ? 'bg-purple-950/70 border-purple-500 text-purple-300 shadow-md ring-1 ring-purple-500'
+                    : 'bg-[#101013] border-zinc-800 text-zinc-400 active:bg-zinc-800'
+                }`}
+              >
+                <div className="flex items-center gap-1.5">
+                  <Layers className="w-4 h-4 text-purple-400" />
+                  <span>Mista</span>
+                </div>
+                <span className="text-[10px] text-zinc-400 font-normal">Grade+Desc (4v)</span>
               </button>
             </div>
           </div>
@@ -456,7 +531,7 @@ export function FormularioMapaModal({
                 Códigos dos Clientes ({codigosClientes.length})
               </label>
               <span className="text-[11px] text-zinc-500">
-                Pressione Espaço, Enter ou cole lista
+                Adiciona após 2s ou Enter
               </span>
             </div>
 
@@ -486,24 +561,35 @@ export function FormularioMapaModal({
               </button>
             </div>
 
-            {/* CHIPS DE CÓDIGOS INSERIDOS */}
+            {/* CHIPS DE CÓDIGOS INSERIDOS VINCULADOS AO NOME DO CLIENTE */}
             {codigosClientes.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 mt-2.5 max-h-32 overflow-y-auto p-2 bg-[#121215] border border-zinc-800 rounded-xl">
-                {codigosClientes.map(codigo => (
-                  <span
-                    key={codigo}
-                    className="flex items-center gap-1.5 bg-zinc-800/90 text-amber-300 border border-zinc-700 px-2.5 py-1 rounded-lg text-xs font-mono font-bold"
-                  >
-                    <span>{codigo}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoverCodigo(codigo)}
-                      className="text-zinc-400 hover:text-rose-400 p-0.5"
+              <div className="flex flex-wrap gap-2 mt-2.5 max-h-36 overflow-y-auto p-2 bg-[#121215] border border-zinc-800 rounded-xl">
+                {codigosClientes.map(codigo => {
+                  const nome = mapaNomesClientes.get(codigo);
+                  return (
+                    <span
+                      key={codigo}
+                      className="flex items-center gap-1.5 bg-[#1a1a20] text-amber-300 border border-zinc-700/80 px-2.5 py-1.5 rounded-xl text-xs font-bold shadow-sm"
                     >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </span>
-                ))}
+                      <span className="font-mono text-amber-400 bg-amber-950/60 border border-amber-800/60 px-1.5 py-0.5 rounded text-[11px]">
+                        {codigo}
+                      </span>
+                      {nome && (
+                        <span className="text-zinc-200 font-medium max-w-[130px] truncate text-[11px]">
+                          {nome}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleRemoverCodigo(codigo)}
+                        className="text-zinc-400 hover:text-rose-400 active:text-rose-500 p-0.5 ml-0.5"
+                        aria-label={`Remover cliente ${codigo}`}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </span>
+                  );
+                })}
               </div>
             )}
 
@@ -557,7 +643,7 @@ export function FormularioMapaModal({
           <button
             type="button"
             disabled={isSalvando}
-            onClick={handleSubmit}
+            onClick={() => handleSubmit()}
             className="w-full min-h-[56px] flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 disabled:opacity-50 text-white text-base font-black rounded-2xl shadow-xl shadow-emerald-950/50 transition active:scale-[0.98]"
           >
             <Check className="w-5 h-5" />
