@@ -9,6 +9,16 @@ export const metadata: Metadata = {
   title: 'FretePipa — Controle de Fretes e Auditoria',
   description: 'Sistema PWA Offline-First para controle de transbordo e conciliação de fretes em Praia da Pipa (Tibau do Sul - RN)',
   applicationName: 'FretePipa',
+  icons: {
+    icon: [
+      { url: '/icon.svg', type: 'image/svg+xml' },
+      { url: '/icon.svg', sizes: 'any', type: 'image/svg+xml' },
+    ],
+    apple: [
+      { url: '/icon.svg', sizes: '180x180', type: 'image/svg+xml' },
+    ],
+    shortcut: '/icon.svg',
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
@@ -35,6 +45,8 @@ export default function RootLayout({
   return (
     <html lang="pt-BR" className="dark bg-[#09090B]">
       <head>
+        <link rel="icon" href="/icon.svg" type="image/svg+xml" sizes="any" />
+        <link rel="apple-touch-icon" href="/icon.svg" />
         <link rel="manifest" href="/manifest.json" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
