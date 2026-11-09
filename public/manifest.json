@@ -1,0 +1,17 @@
+{
+  "name": "FretePipa — Auditoria & Fretes",
+  "short_name": "FretePipa",
+  "description": "Controle de transbordo e conciliação quinzenal de fretes em Praia da Pipa",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#09090B",
+  "theme_color": "#09090B",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
