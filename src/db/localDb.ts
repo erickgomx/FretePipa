@@ -81,14 +81,6 @@ export class FretePipaDatabase extends Dexie {
         }));
         await this.catalogoClientes.bulkAdd(registrosIniciais);
       }
-
-      // 3. Garante que a quinzena atual comece em 27/10/2026
-      try {
-        const { garantirQuinzenaAtualIniciaEm27Out } = await import('@/services/mapaService');
-        await garantirQuinzenaAtualIniciaEm27Out();
-      } catch (errQ) {
-        console.warn('[Dexie] Falha ao ajustar quinzena para 27/10:', errQ);
-      }
     } catch (erro) {
       console.warn('[Dexie] Inicialização em background não-crítica:', erro);
     }

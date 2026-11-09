@@ -49,17 +49,36 @@ export default function QuinzenasPage() {
     quinzenaSelecionadaId ? q.id === quinzenaSelecionadaId : true
   );
 
-  // Carrega mapas vinculados à quinzena ativa
+  // Carrega mapas vinculados à quinzena ativa (por quinzenaId OU por data de operação no intervalo)
   const mapasQuinzena = useLiveQuery(async () => {
     if (!quinzenaAtiva) return [];
     try {
-      return await db.mapas
-        .filter(m => m.quinzenaId === quinzenaAtiva.id && !m.deletado)
+      const todosMapas = await db.mapas
+        .filter(m => !m.deletado)
         .toArray();
+
+      const filtrados = todosMapas.filter(m =>
+        m.quinzenaId === quinzenaAtiva.id ||
+        (m.dataOperacao >= quinzenaAtiva.dataInicio && m.dataOperacao <= quinzenaAtiva.dataFim)
+      );
+
+      // Re-associa quinzenaId em background para manter a integridade total do banco
+      for (const m of filtrados) {
+        if (m.dataOperacao >= quinzenaAtiva.dataInicio && m.dataOperacao <= quinzenaAtiva.dataFim && m.quinzenaId !== quinzenaAtiva.id) {
+          db.mapas.update(m.id, { quinzenaId: quinzenaAtiva.id, atualizadoEm: Date.now() }).catch(() => {});
+        }
+      }
+
+      return filtrados.sort((a, b) => {
+        if (a.dataOperacao !== b.dataOperacao) {
+          return a.dataOperacao.localeCompare(b.dataOperacao);
+        }
+        return a.atualizadoEm - b.atualizadoEm;
+      });
     } catch {
       return [];
     }
-  }, [quinzenaAtiva?.id]);
+  }, [quinzenaAtiva?.id, quinzenaAtiva?.dataInicio, quinzenaAtiva?.dataFim, quinzenaAtiva?.atualizadoEm]);
 
   const dispararVibracao = (duracao: number = 30) => {
     if (typeof window !== 'undefined' && navigator.vibrate) {

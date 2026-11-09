@@ -504,9 +504,14 @@ export async function excluirMapa(mapaId: string): Promise<void> {
  * Função interna para recalcular somatórios de uma quinzena dentro de uma transação.
  */
 async function recalcularTotaisQuinzenaInterno(quinzenaId: string): Promise<void> {
-  const mapasAtivos = await db.mapas
-    .filter(m => m.quinzenaId === quinzenaId && !m.deletado)
-    .toArray();
+  const quinzena = await db.quinzenas.get(quinzenaId);
+  if (!quinzena) return;
+
+  const todosMapas = await db.mapas.filter(m => !m.deletado).toArray();
+  const mapasAtivos = todosMapas.filter(m =>
+    m.quinzenaId === quinzenaId ||
+    (m.dataOperacao >= quinzena.dataInicio && m.dataOperacao <= quinzena.dataFim)
+  );
 
   const totalViagens = mapasAtivos.reduce((acc, m) => acc + m.quantidadeViagens, 0);
   const valorTotalCentavos = mapasAtivos.reduce((acc, m) => acc + m.valorTotalCentavos, 0);
