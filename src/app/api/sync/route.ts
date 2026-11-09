@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { obterConexaoNeon } from '@/db/neonClient';
+import { obterConexaoNeon, garantirTabelasNeon } from '@/db/neonClient';
 import { quinzenasTable, mapasTable } from '@/db/schemaNeon';
 import { sql, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -47,6 +47,8 @@ export async function GET(req: NextRequest) {
       );
     }
 
+    await garantirTabelasNeon();
+
     const [todasQuinzenas, todosMapas] = await Promise.all([
       db.select().from(quinzenasTable),
       db.select().from(mapasTable),
@@ -91,6 +93,8 @@ export async function POST(req: NextRequest) {
         { status: 200 }
       );
     }
+
+    await garantirTabelasNeon();
 
     const body = await req.json();
     const parseResult = SyncBatchPayloadSchema.safeParse(body);
