@@ -76,47 +76,66 @@ REGRAS DE LEITURA PARA MÚLTIPLAS FOLHAS:
 
     const promptText = 'Analise a imagem da folha Promax anexa e extraia todos os dados de entregas conforme as regras.';
 
-    // Invoca Gemini 2.5 Flash com Structured Outputs JSON
-    const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: [
-        {
-          role: 'user',
-          parts: [...inlineParts, { text: promptText }],
-        },
-      ],
-      config: {
-        systemInstruction: systemPrompt,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            numeroMapa: { type: Type.STRING },
-            placaVeiculo: { type: Type.STRING },
-            dataFolha: { type: Type.STRING },
-            pesoTotalFolhaKg: { type: Type.NUMBER },
-            entregas: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  codigoCliente: { type: Type.STRING },
-                  nomeCliente: { type: Type.STRING },
-                  endereco: { type: Type.STRING },
-                  bairro: { type: Type.STRING },
-                  pesoKg: { type: Type.NUMBER },
-                  temRetornavel: { type: Type.BOOLEAN },
+    // Invoca Gemini (gemini-3.8-flash com fallback sequencial) com Structured Outputs JSON
+    const modelCandidates = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash'];
+    let response: any = null;
+    let ultimoErro: any = null;
+
+    for (const modelName of modelCandidates) {
+      try {
+        response = await ai.models.generateContent({
+          model: modelName,
+          contents: [
+            {
+              role: 'user',
+              parts: [...inlineParts, { text: promptText }],
+            },
+          ],
+          config: {
+            systemInstruction: systemPrompt,
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                numeroMapa: { type: Type.STRING },
+                placaVeiculo: { type: Type.STRING },
+                dataFolha: { type: Type.STRING },
+                pesoTotalFolhaKg: { type: Type.NUMBER },
+                entregas: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      codigoCliente: { type: Type.STRING },
+                      nomeCliente: { type: Type.STRING },
+                      endereco: { type: Type.STRING },
+                      bairro: { type: Type.STRING },
+                      pesoKg: { type: Type.NUMBER },
+                      temRetornavel: { type: Type.BOOLEAN },
+                    },
+                    required: ['codigoCliente', 'nomeCliente', 'endereco', 'bairro', 'temRetornavel'],
+                  },
                 },
-                required: ['codigoCliente', 'nomeCliente', 'endereco', 'bairro', 'temRetornavel'],
               },
+              required: ['numeroMapa', 'entregas'],
             },
           },
-          required: ['numeroMapa', 'entregas'],
-        },
-      },
-    });
+        });
 
-    const textoResposta = response.text?.trim() || '{}';
+        if (response && response.text) {
+          break;
+        }
+      } catch (err: any) {
+        ultimoErro = err;
+        console.warn(`[OCR Promax] Falha no modelo ${modelName}, tentando alternativo...`, err?.message || err);
+      }
+    }
+
+    if (!response || !response.text) {
+      throw ultimoErro || new Error('Não foi possível obter resposta dos modelos de visão Gemini.');
+    }
+
+    const textoResposta = response.text.trim();
     const jsonExtraido = JSON.parse(textoResposta);
 
     return NextResponse.json({
@@ -125,9 +144,21 @@ REGRAS DE LEITURA PARA MÚLTIPLAS FOLHAS:
     });
   } catch (erro: any) {
     console.error('[API OCR Promax] Erro no processamento:', erro);
+    let mensagemAmigavel = erro?.message || 'Falha na leitura inteligente da folha Promax.';
+    try {
+      if (typeof mensagemAmigavel === 'string' && mensagemAmigavel.trim().startsWith('{')) {
+        const parsed = JSON.parse(mensagemAmigavel);
+        if (parsed?.error?.message) {
+          mensagemAmigavel = parsed.error.message;
+        }
+      }
+    } catch {
+      // Mantém mensagem original
+    }
+
     return NextResponse.json(
       {
-        erro: erro.message || 'Falha na leitura inteligente da folha Promax.',
+        erro: mensagemAmigavel,
       },
       { status: 500 }
     );

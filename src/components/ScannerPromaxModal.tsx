@@ -164,7 +164,7 @@ export function ScannerPromaxModal({ aoFechar, aoMapaCriado }: ScannerPromaxModa
       const pin = pinCfg?.valor as string | undefined;
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 20000);
+      const timeoutId = setTimeout(() => controller.abort(), 60000);
 
       const res = await fetch('/api/ocr-promax', {
         method: 'POST',
@@ -232,9 +232,18 @@ export function ScannerPromaxModal({ aoFechar, aoMapaCriado }: ScannerPromaxModa
     } catch (err: any) {
       console.error('Erro OCR:', err);
       if (err.name === 'AbortError') {
-        setErro('Tempo limite excedido na leitura. Conexão lenta. Tente novamente ou use o modo manual.');
+        setErro('Tempo limite excedido na leitura. Conexão lenta para múltiplas folhas. Tente novamente ou use o modo manual.');
       } else {
-        setErro(err.message || 'Erro ao processar imagem da folha.');
+        let msg = err?.message || 'Erro ao processar imagem da folha.';
+        try {
+          if (typeof msg === 'string' && msg.trim().startsWith('{')) {
+            const parsed = JSON.parse(msg);
+            if (parsed?.error?.message) {
+              msg = parsed.error.message;
+            }
+          }
+        } catch {}
+        setErro(msg);
       }
     } finally {
       setIsProcessando(false);
