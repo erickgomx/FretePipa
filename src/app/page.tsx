@@ -7,6 +7,7 @@ import { MapaEntrega, formatarMoeda } from '@/types/domain';
 import { formatarDataISO } from '@/services/mapaService';
 import { MapaCardCaderno } from '@/components/MapaCardCaderno';
 import { FormularioMapaModal } from '@/components/FormularioMapaModal';
+import { ScannerPromaxModal } from '@/components/ScannerPromaxModal';
 import {
   Plus,
   BookOpen,
@@ -14,10 +15,12 @@ import {
   TrendingUp,
   Truck,
   Sparkles,
+  Camera,
 } from 'lucide-react';
 
 export default function CadernoPage() {
   const [modalAberto, setModalAberto] = useState<boolean>(false);
+  const [modalOcrAberto, setModalOcrAberto] = useState<boolean>(false);
   const [mapaEmEdicao, setMapaEmEdicao] = useState<MapaEntrega | null>(null);
 
   const hojeIso = formatarDataISO(new Date());
@@ -129,17 +132,33 @@ export default function CadernoPage() {
         </div>
       </section>
 
-      {/* BOTÃO DE DESTAQUE: NOVO MAPA / CAMINHÃO */}
-      <button
-        type="button"
-        onClick={handleAbrirNovoMapa}
-        className="w-full min-h-[58px] bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-black text-base rounded-2xl flex items-center justify-center gap-2.5 shadow-xl shadow-emerald-950/60 transition active:scale-[0.98] border border-emerald-500/50"
-      >
-        <div className="bg-white/20 p-1.5 rounded-xl">
-          <Plus className="w-5 h-5 text-white stroke-[3]" />
-        </div>
-        <span>LANÇAR NOVO MAPA / CAMINHÃO</span>
-      </button>
+      {/* BOTÕES DE AÇÃO: NOVO MAPA & ESCANEAR FOLHA OCR */}
+      <section className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <button
+          type="button"
+          onClick={handleAbrirNovoMapa}
+          className="min-h-[58px] bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-black text-sm rounded-2xl flex items-center justify-center gap-2.5 shadow-xl shadow-emerald-950/60 transition active:scale-[0.98] border border-emerald-500/50"
+        >
+          <div className="bg-white/20 p-1.5 rounded-xl">
+            <Plus className="w-5 h-5 text-white stroke-[3]" />
+          </div>
+          <span>+ NOVO MAPA MANUAL</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            dispararVibracao(40);
+            setModalOcrAberto(true);
+          }}
+          className="min-h-[58px] bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 active:from-amber-700 active:to-amber-600 text-black font-black text-sm rounded-2xl flex items-center justify-center gap-2.5 shadow-xl shadow-amber-950/40 transition active:scale-[0.98] border border-amber-400"
+        >
+          <div className="bg-black/15 p-1.5 rounded-xl">
+            <Camera className="w-5 h-5 text-black stroke-[2.5]" />
+          </div>
+          <span>ESCANEAR FOLHA PROMAX</span>
+        </button>
+      </section>
 
       {/* TÍTULO DA SEÇÃO DIÁRIO OPERACIONAL */}
       <div className="flex items-center justify-between pt-1">
@@ -192,6 +211,14 @@ export default function CadernoPage() {
           mapaParaEditar={mapaEmEdicao}
           aoFechar={() => setModalAberto(false)}
           aoSalvarSucesso={() => setModalAberto(false)}
+        />
+      )}
+
+      {/* MODAL DE LEITURA INTELIGENTE OCR PROMAX */}
+      {modalOcrAberto && (
+        <ScannerPromaxModal
+          aoFechar={() => setModalOcrAberto(false)}
+          aoMapaCriado={() => setModalOcrAberto(false)}
         />
       )}
     </div>

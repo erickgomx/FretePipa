@@ -1,0 +1,134 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { GoogleGenAI, Type } from '@google/genai';
+import { z } from 'zod';
+
+const OcrRequestSchema = z.object({
+  imagensBase64: z.array(z.string().min(10)).min(1).max(3),
+});
+
+export async function POST(req: NextRequest) {
+  try {
+    // 1. Validação do PIN de Acesso (AppSec)
+    const pinServidor = process.env.APP_ACCESS_PIN;
+    if (pinServidor) {
+      const pinCliente = req.headers.get('x-app-pin');
+      if (pinCliente !== pinServidor) {
+        return NextResponse.json(
+          { erro: 'PIN de acesso inválido ou não fornecido.' },
+          { status: 401 }
+        );
+      }
+    }
+
+    // 2. Verificação da Chave do Gemini
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      return NextResponse.json(
+        {
+          erro: 'GEMINI_API_KEY não configurada no servidor. Utilize o preenchimento manual expresso.',
+        },
+        { status: 503 }
+      );
+    }
+
+    // 3. Validação do Payload
+    const body = await req.json();
+    const parseResult = OcrRequestSchema.safeParse(body);
+    if (!parseResult.success) {
+      return NextResponse.json(
+        { erro: 'Payload inválido. Envie ao menos uma imagem em Base64.' },
+        { status: 400 }
+      );
+    }
+
+    const { imagensBase64 } = parseResult.data;
+
+    // 4. Inicializa o cliente Gemini
+    const ai = new GoogleGenAI({ apiKey });
+
+    // Prepara as imagens para envio multimodal
+    const inlineParts = imagensBase64.map(base64Raw => {
+      // Remove prefixo data:image/... se presente
+      const cleanBase64 = base64Raw.replace(/^data:image\/[a-zA-Z]+;base64,/, '');
+      return {
+        inlineData: {
+          mimeType: 'image/jpeg',
+          data: cleanBase64,
+        },
+      };
+    });
+
+    const systemPrompt = `Você é um perito em digitalização e auditoria de documentos logísticos da Ambev / Fadel Transportes (sistema Promax Web - CD Natal).
+Sua missão é ler com precisão absoluta a folha fotografada (Relação de Entregas ou Mapa de Separação de Paletes) e extrair os dados estruturados em JSON estrito.
+
+REGRAS DE LEITURA:
+1. Extraia o número do Mapa (ex: "76466", "76467" - normalmente impresso no topo).
+2. Extraia a Placa do Veículo e a Data da Operação (formate como AAAA-MM-DD se possível).
+3. Na tabela de entregas, capture CADA cliente individual listado:
+   - codigoCliente: código numérico do ponto de venda (ex: "8834", "4006", "69008", "78447").
+   - nomeCliente: razão social ou nome fantasia do estabelecimento.
+   - endereco: logradouro e número (ex: "Rua do Céu, 25", "Av. Baía dos Golfinhos, 744").
+   - bairro: bairro impresso na folha (ex: "PIPA", "CENTRO", "PRAIA DA PIPA", "TIBAU DO SUL").
+   - pesoKg: peso total das mercadorias daquele cliente em kg, se legível.
+   - temRetornavel: true se houver qualquer item retornável (600ml, 1L, Litrão, Garrafeira, Engradado, Retornável, CX RET, Vasilhame), false se for exclusivamente descartável (lata, pet, one way).
+4. Ignore cabeçalhos repetidos e totalizadores parciais como entregas.`;
+
+    const promptText = 'Analise a imagem da folha Promax anexa e extraia todos os dados de entregas conforme as regras.';
+
+    // Invoca Gemini 2.5 Flash com Structured Outputs JSON
+    const response = await ai.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: [
+        {
+          role: 'user',
+          parts: [...inlineParts, { text: promptText }],
+        },
+      ],
+      config: {
+        systemInstruction: systemPrompt,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            numeroMapa: { type: Type.STRING },
+            placaVeiculo: { type: Type.STRING },
+            dataFolha: { type: Type.STRING },
+            pesoTotalFolhaKg: { type: Type.NUMBER },
+            entregas: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  codigoCliente: { type: Type.STRING },
+                  nomeCliente: { type: Type.STRING },
+                  endereco: { type: Type.STRING },
+                  bairro: { type: Type.STRING },
+                  pesoKg: { type: Type.NUMBER },
+                  temRetornavel: { type: Type.BOOLEAN },
+                },
+                required: ['codigoCliente', 'nomeCliente', 'endereco', 'bairro', 'temRetornavel'],
+              },
+            },
+          },
+          required: ['numeroMapa', 'entregas'],
+        },
+      },
+    });
+
+    const textoResposta = response.text?.trim() || '{}';
+    const jsonExtraido = JSON.parse(textoResposta);
+
+    return NextResponse.json({
+      sucesso: true,
+      dados: jsonExtraido,
+    });
+  } catch (erro: any) {
+    console.error('[API OCR Promax] Erro no processamento:', erro);
+    return NextResponse.json(
+      {
+        erro: erro.message || 'Falha na leitura inteligente da folha Promax.',
+      },
+      { status: 500 }
+    );
+  }
+}

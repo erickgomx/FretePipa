@@ -1,0 +1,559 @@
+'use client';
+
+import React, { useState, useRef } from 'react';
+import {
+  Camera,
+  Upload,
+  X,
+  Sparkles,
+  Check,
+  AlertTriangle,
+  Minus,
+  Plus,
+  Truck,
+  Beer,
+  Package,
+  Layers,
+  ArrowRight,
+} from 'lucide-react';
+import { analisarPertenceAPipa, ResultadoFiltroPipa } from '@/services/filtroPipaService';
+import { criarMapa, formatarDataISO, obterTarifaPadrao, obterUltimoMotorista } from '@/services/mapaService';
+import { MapaEntrega, TipoCarga, formatarMoeda, calcularTotalCentavos, TARIFA_PADRAO_CENTAVOS } from '@/types/domain';
+import { db } from '@/db/localDb';
+
+interface ScannerPromaxModalProps {
+  aoFechar: () => void;
+  aoMapaCriado: (mapa: MapaEntrega) => void;
+}
+
+interface ItemEntregaProcessado {
+  codigoCliente: string;
+  nomeCliente: string;
+  endereco: string;
+  bairro: string;
+  pesoKg?: number;
+  temRetornavel: boolean;
+  filtroPipa: ResultadoFiltroPipa;
+  selecionado: boolean;
+}
+
+export function ScannerPromaxModal({ aoFechar, aoMapaCriado }: ScannerPromaxModalProps) {
+  const [fotosBase64, setFotosBase64] = useState<string[]>([]);
+  const [isProcessando, setIsProcessando] = useState<boolean>(false);
+  const [etapa, setEtapa] = useState<'captura' | 'revisao'>('captura');
+  const [erro, setErro] = useState<string | null>(null);
+
+  // Dados pós-OCR para revisão do operador
+  const [numeroMapa, setNumeroMapa] = useState<string>('');
+  const [motorista, setMotorista] = useState<string>('DIOGO');
+  const [dataOperacao, setDataOperacao] = useState<string>(formatarDataISO());
+  const [tipoCarga, setTipoCarga] = useState<TipoCarga>('retornavel');
+  const [quantidadeViagens, setQuantidadeViagens] = useState<number>(4);
+  const [tarifaUnitarioCentavos, setTarifaUnitarioCentavos] = useState<number>(TARIFA_PADRAO_CENTAVOS);
+  const [itensEntregas, setItensEntregas] = useState<ItemEntregaProcessado[]>([]);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const dispararVibracao = (duracao: number = 35) => {
+    if (typeof window !== 'undefined' && navigator.vibrate) {
+      navigator.vibrate(duracao);
+    }
+  };
+
+  /**
+   * Comprime uma imagem via HTML5 Canvas (máx 1600px, JPEG qualidade 0.8)
+   */
+  const comprimirImagem = (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.readAsDataURL(file);
+      reader.onload = event => {
+        const img = new Image();
+        img.src = event.target?.result as string;
+        img.onload = () => {
+          const maxDim = 1600;
+          let largura = img.width;
+          let altura = img.height;
+
+          if (largura > maxDim || altura > maxDim) {
+            if (largura > altura) {
+              altura = Math.round((altura * maxDim) / largura);
+              largura = maxDim;
+            } else {
+              largura = Math.round((largura * maxDim) / altura);
+              altura = maxDim;
+            }
+          }
+
+          const canvas = document.createElement('canvas');
+          canvas.width = largura;
+          canvas.height = altura;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(img.src);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, largura, altura);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+          resolve(dataUrl);
+        };
+        img.onerror = err => reject(err);
+      };
+      reader.onerror = err => reject(err);
+    });
+  };
+
+  /**
+   * Trata seleção de fotos
+   */
+  const handleSelecionarArquivos = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    dispararVibracao(25);
+    setErro(null);
+
+    try {
+      const novasFotos: string[] = [];
+      for (let i = 0; i < Math.min(files.length, 2); i++) {
+        const comprimida = await comprimirImagem(files[i]);
+        novasFotos.push(comprimida);
+      }
+      setFotosBase64(prev => [...prev, ...novasFotos].slice(0, 2));
+    } catch (err: any) {
+      setErro('Falha ao processar fotos. Tente novamente.');
+    }
+  };
+
+  /**
+   * Envia as imagens para o OCR inteligente Gemini Vision
+   */
+  const handleProcessarOCR = async () => {
+    if (fotosBase64.length === 0) return;
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setErro('Você está offline no momento. Utilize o formulário manual expresso para lançar o mapa sem internet.');
+      return;
+    }
+
+    dispararVibracao(50);
+    setIsProcessando(true);
+    setErro(null);
+
+    try {
+      // Busca PIN configurado se houver
+      const pinCfg = await db.configuracoes.get('appPin');
+      const pin = pinCfg?.valor as string | undefined;
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 20000);
+
+      const res = await fetch('/api/ocr-promax', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(pin ? { 'x-app-pin': pin } : {}),
+        },
+        body: JSON.stringify({ imagensBase64: fotosBase64 }),
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeoutId);
+
+      const dadosResposta = await res.json();
+      if (!res.ok || !dadosResposta.sucesso) {
+        throw new Error(dadosResposta.erro || 'Falha na leitura automática da folha.');
+      }
+
+      const ocr = dadosResposta.dados;
+      const tarifa = await obterTarifaPadrao();
+      const ultMotorista = await obterUltimoMotorista();
+
+      setTarifaUnitarioCentavos(tarifa);
+      setNumeroMapa(ocr.numeroMapa || '');
+      setMotorista(ultMotorista);
+      if (ocr.dataFolha && /^\d{4}-\d{2}-\d{2}$/.test(ocr.dataFolha)) {
+        setDataOperacao(ocr.dataFolha);
+      }
+
+      // Aplica o Geofencing Lógico Pipa em cada entrega
+      const entregasProcessadas: ItemEntregaProcessado[] = (ocr.entregas || []).map((ent: any) => {
+        const filtro = analisarPertenceAPipa(ent.endereco, ent.bairro);
+        return {
+          codigoCliente: String(ent.codigoCliente).trim(),
+          nomeCliente: ent.nomeCliente || 'Ponto de Venda',
+          endereco: ent.endereco || '',
+          bairro: ent.bairro || 'PIPA',
+          pesoKg: typeof ent.pesoKg === 'number' ? ent.pesoKg : undefined,
+          temRetornavel: Boolean(ent.temRetornavel),
+          filtroPipa: filtro,
+          selecionado: filtro.pertenceAPipa,
+        };
+      });
+
+      setItensEntregas(entregasProcessadas);
+
+      // Detecta tipo de carga e sugere viagens
+      const temRetornaveis = entregasProcessadas.some(e => e.selecionado && e.temRetornavel);
+      const tipoCargaDetectado: TipoCarga = temRetornaveis ? 'retornavel' : 'descartavel';
+      setTipoCarga(tipoCargaDetectado);
+
+      // Peso total dos clientes de Pipa
+      const pesoPipa = entregasProcessadas
+        .filter(e => e.selecionado)
+        .reduce((acc, e) => acc + (e.pesoKg || 0), 0);
+
+      // Regra de sugestão binária: 4 viagens para retornável, 2 para descartável
+      let viagensSugeridas = temRetornaveis ? 4 : 2;
+      if (pesoPipa > 1800) {
+        viagensSugeridas = Math.max(viagensSugeridas, Math.ceil(pesoPipa / 900));
+      }
+      setQuantidadeViagens(viagensSugeridas);
+
+      setEtapa('revisao');
+    } catch (err: any) {
+      console.error('Erro OCR:', err);
+      if (err.name === 'AbortError') {
+        setErro('Tempo limite excedido na leitura. Conexão lenta. Tente novamente ou use o modo manual.');
+      } else {
+        setErro(err.message || 'Erro ao processar imagem da folha.');
+      }
+    } finally {
+      setIsProcessando(false);
+    }
+  };
+
+  /**
+   * Alterna inclusão manual de um cliente
+   */
+  const handleToggleCliente = (idx: number) => {
+    dispararVibracao(20);
+    setItensEntregas(prev => {
+      const novos = [...prev];
+      novos[idx] = { ...novos[idx], selecionado: !novos[idx].selecionado };
+      return novos;
+    });
+  };
+
+  /**
+   * Salva o mapa revisado diretamente no caderno IndexedDB
+   */
+  const handleSalvarNoCaderno = async () => {
+    if (!numeroMapa.trim()) {
+      setErro('Informe o número do mapa.');
+      return;
+    }
+
+    const clientesSelecionados = itensEntregas.filter(e => e.selecionado);
+    const codigosClientes = clientesSelecionados.map(e => e.codigoCliente);
+
+    const pesoPipaKg = clientesSelecionados.reduce((acc, e) => acc + (e.pesoKg || 0), 0);
+
+    dispararVibracao(60);
+    setIsProcessando(true);
+
+    try {
+      const novoMapa = await criarMapa({
+        numeroMapa: numeroMapa.trim(),
+        motorista: motorista.trim().toUpperCase(),
+        dataOperacao,
+        tipoCarga,
+        quantidadeViagens,
+        valorUnitarioCentavos: tarifaUnitarioCentavos,
+        codigosClientes,
+        clientesDetalhados: clientesSelecionados.map(c => ({
+          codigo: c.codigoCliente,
+          nome: c.nomeCliente,
+          endereco: c.endereco,
+          bairro: c.bairro,
+          pesoKg: c.pesoKg,
+          temRetornavel: c.temRetornavel,
+        })),
+        pesoTotalPipaKg: pesoPipaKg > 0 ? pesoPipaKg : undefined,
+        observacoes: `Leitura Inteligente OCR Promax (${clientesSelecionados.length} clientes em Pipa)`,
+      });
+
+      aoMapaCriado(novoMapa);
+      aoFechar();
+    } catch (err: any) {
+      setErro(err.message || 'Falha ao salvar mapa no caderno.');
+    } finally {
+      setIsProcessando(false);
+    }
+  };
+
+  const valorTotalPrevisto = calcularTotalCentavos(quantidadeViagens, tarifaUnitarioCentavos);
+  const totalPipa = itensEntregas.filter(e => e.filtroPipa.pertenceAPipa).length;
+  const totalForaPipa = itensEntregas.length - totalPipa;
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150">
+      <div className="bg-[#18181B] border border-[#27272A] w-full max-w-lg rounded-t-3xl sm:rounded-3xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+        {/* CABEÇALHO */}
+        <div className="bg-[#202025] px-4 py-3.5 border-b border-[#2B2B30] flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <div className="bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 p-2 rounded-xl">
+              <Camera className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-black text-white">
+                {etapa === 'captura' ? 'Escanear Folha Promax (OCR)' : `Revisar Mapa ${numeroMapa}`}
+              </h2>
+              <p className="text-[11px] text-zinc-400 font-medium">
+                {etapa === 'captura'
+                  ? 'Fotografe a Relação de Entregas da Ambev'
+                  : 'Filtro automático de Pipa + Sugestão de viagens'}
+              </p>
+            </div>
+          </div>
+
+          <button
+            onClick={aoFechar}
+            className="p-2 text-zinc-400 hover:text-white bg-zinc-800 rounded-full transition"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* MENSAGEM DE ERRO SE HOUVER */}
+        {erro && (
+          <div className="bg-rose-950/60 border-b border-rose-800 p-3 text-xs text-rose-300 font-medium flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>{erro}</span>
+          </div>
+        )}
+
+        {/* ETAPA 1: CAPTURA E COMPRESSÃO DE FOTOS */}
+        {etapa === 'captura' && (
+          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              multiple
+              onChange={handleSelecionarArquivos}
+              className="hidden"
+            />
+
+            <div
+              onClick={() => fileInputRef.current?.click()}
+              className="border-2 border-dashed border-zinc-700 hover:border-emerald-500 bg-[#121215] active:bg-zinc-800/60 rounded-3xl p-6 text-center cursor-pointer transition space-y-3"
+            >
+              <div className="w-16 h-16 mx-auto rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+                <Camera className="w-8 h-8" />
+              </div>
+              <div>
+                <h3 className="text-sm font-black text-white">Fotografar Folha Promax</h3>
+                <p className="text-xs text-zinc-400 mt-1 max-w-xs mx-auto">
+                  Tire foto nítida da folha de entregas da Ambev/Fadel. Pode enviar até 2 fotos.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl shadow-md"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Abrir Câmera / Galeria</span>
+              </button>
+            </div>
+
+            {/* PRÉVIA DAS FOTOS CAPTURADAS */}
+            {fotosBase64.length > 0 && (
+              <div className="space-y-2">
+                <span className="text-xs font-bold text-zinc-300 uppercase tracking-wide">
+                  Fotos Capturadas ({fotosBase64.length}/2):
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  {fotosBase64.map((foto, idx) => (
+                    <div
+                      key={idx}
+                      className="relative rounded-2xl overflow-hidden border border-zinc-700 bg-black aspect-[3/4]"
+                    >
+                      <img
+                        src={foto}
+                        alt={`Foto da folha ${idx + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          dispararVibracao(20);
+                          setFotosBase64(prev => prev.filter((_, i) => i !== idx));
+                        }}
+                        className="absolute top-2 right-2 p-1.5 bg-black/70 hover:bg-rose-900 text-white rounded-full"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ETAPA 2: REVISÃO DOS DADOS EXTRAÍDOS & FILTRO PIPA */}
+        {etapa === 'revisao' && (
+          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            {/* LINHA 1: MAPA, MOTORISTA E DATA */}
+            <div className="grid grid-cols-3 gap-2">
+              <div className="col-span-1">
+                <label className="block text-[11px] font-bold text-zinc-400 uppercase">Mapa</label>
+                <input
+                  type="text"
+                  value={numeroMapa}
+                  onChange={e => setNumeroMapa(e.target.value)}
+                  className="w-full bg-[#101013] border border-zinc-700 rounded-xl px-2.5 py-2 font-mono font-bold text-sm text-white"
+                />
+              </div>
+
+              <div className="col-span-2">
+                <label className="block text-[11px] font-bold text-zinc-400 uppercase">Motorista</label>
+                <input
+                  type="text"
+                  value={motorista}
+                  onChange={e => setMotorista(e.target.value.toUpperCase())}
+                  className="w-full bg-[#101013] border border-zinc-700 rounded-xl px-2.5 py-2 text-sm font-bold text-white uppercase"
+                />
+              </div>
+            </div>
+
+            {/* LINHA 2: STEPPER GIGANTE DE VIAGENS SUGERIDAS */}
+            <div className="bg-[#121215] border border-zinc-800 p-3 rounded-2xl">
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-xs font-bold text-zinc-300 uppercase">
+                  Viagens Sugeridas ({tipoCarga})
+                </span>
+                <span className="text-[11px] text-zinc-400">
+                  {formatarMoeda(tarifaUnitarioCentavos)}/v
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 bg-[#1c1c21] p-2 rounded-xl border border-zinc-700">
+                <button
+                  type="button"
+                  disabled={quantidadeViagens <= 1}
+                  onClick={() => {
+                    dispararVibracao(35);
+                    setQuantidadeViagens(v => Math.max(1, v - 1));
+                  }}
+                  className="w-12 h-12 flex items-center justify-center bg-zinc-800 hover:bg-zinc-700 text-amber-300 rounded-xl"
+                >
+                  <Minus className="w-5 h-5" />
+                </button>
+
+                <div className="text-center">
+                  <div className="text-2xl font-black text-amber-400 font-mono">
+                    {quantidadeViagens} VIAGENS
+                  </div>
+                  <div className="text-xs font-bold text-emerald-400 font-mono">
+                    = {formatarMoeda(valorTotalPrevisto)}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    dispararVibracao(35);
+                    setQuantidadeViagens(v => v + 1);
+                  }}
+                  className="w-12 h-12 flex items-center justify-center bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl"
+                >
+                  <Plus className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* ALERTA DE GEOFENCING LOGICO */}
+            <div className="bg-emerald-950/40 border border-emerald-800/50 p-3 rounded-2xl text-xs space-y-1">
+              <div className="flex items-center justify-between font-bold text-emerald-300">
+                <span>Clientes de Pipa Selecionados: {itensEntregas.filter(e => e.selecionado).length}</span>
+                {totalForaPipa > 0 && (
+                  <span className="text-amber-400 text-[11px]">
+                    {totalForaPipa} fora de Pipa filtrado(s)
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-zinc-400">
+                Apenas entregas na vila de Pipa (Rua do Céu, Golfinhos, Albacora...) foram marcadas para o freteiro.
+              </p>
+            </div>
+
+            {/* LISTA DE ENTREGAS COM TOGGLE MANUAL */}
+            <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+              {itensEntregas.map((ent, idx) => (
+                <div
+                  key={`${ent.codigoCliente}-${idx}`}
+                  onClick={() => handleToggleCliente(idx)}
+                  className={`p-2.5 rounded-xl border text-xs cursor-pointer flex items-center justify-between gap-2 transition ${
+                    ent.selecionado
+                      ? 'bg-[#161619] border-emerald-700/60 text-white'
+                      : 'bg-zinc-900/40 border-zinc-800 text-zinc-500 opacity-60'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 overflow-hidden">
+                    <input
+                      type="checkbox"
+                      checked={ent.selecionado}
+                      onChange={() => {}}
+                      className="w-4 h-4 rounded text-emerald-600 bg-zinc-900 border-zinc-700 shrink-0"
+                    />
+                    <div className="truncate">
+                      <div className="flex items-center gap-1.5 font-bold">
+                        <span className="font-mono text-amber-400">{ent.codigoCliente}</span>
+                        <span className="truncate">{ent.nomeCliente}</span>
+                      </div>
+                      <div className="text-[10px] text-zinc-400 truncate">
+                        {ent.endereco} • {ent.bairro}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="text-right shrink-0">
+                    {ent.filtroPipa.pertenceAPipa ? (
+                      <span className="text-[10px] font-bold text-emerald-400 bg-emerald-950/60 px-1.5 py-0.5 rounded">
+                        PIPA
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-bold text-zinc-500 bg-zinc-800 px-1.5 py-0.5 rounded">
+                        FORA
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* RODAPÉ DO MODAL (AÇÃO TÁTIL min-h-[56px]) */}
+        <div className="bg-[#202025] p-3 border-t border-[#2B2B30]">
+          {etapa === 'captura' ? (
+            <button
+              type="button"
+              disabled={fotosBase64.length === 0 || isProcessando}
+              onClick={handleProcessarOCR}
+              className="w-full min-h-[56px] bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 disabled:opacity-40 text-white font-black text-sm rounded-2xl flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/40 transition"
+            >
+              <Sparkles className="w-5 h-5 text-amber-300" />
+              <span>
+                {isProcessando ? 'ANALISANDO FOLHA COM IA...' : `PROCESSAR ${fotosBase64.length} FOTO(S) DA FOLHA`}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={isProcessando}
+              onClick={handleSalvarNoCaderno}
+              className="w-full min-h-[56px] bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 disabled:opacity-40 text-white font-black text-sm rounded-2xl flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/40 transition"
+            >
+              <Check className="w-5 h-5" />
+              <span>SALVAR NO CADERNO ({quantidadeViagens}V • {formatarMoeda(valorTotalPrevisto)})</span>
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
