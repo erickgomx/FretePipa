@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
   MapaEntrega,
   formatarMoeda,
@@ -17,6 +17,9 @@ import {
   Beer,
   Package,
   Layers,
+  ChevronDown,
+  ChevronUp,
+  Users,
 } from 'lucide-react';
 
 interface MapaCardCadernoProps {
@@ -32,6 +35,9 @@ export function MapaCardCaderno({
   posicaoNoDia,
   totalNoDia,
 }: MapaCardCadernoProps) {
+  // Inicialmente os clientes de cada mapa ficam ocultos
+  const [mostrarClientes, setMostrarClientes] = useState<boolean>(false);
+
   // Busca nomes dos estabelecimentos correspondentes aos códigos no catálogo local
   const catalogoNomes = useLiveQuery(async () => {
     const mapaNomes: Record<string, string> = {};
@@ -149,45 +155,75 @@ export function MapaCardCaderno({
         </div>
       </div>
 
-      {/* CORPO DO CARTÃO (LISTA DOS CÓDIGOS EM DUAS COLUNAS DO CADERNO) */}
-      <div className="p-3.5">
-        <div className="flex items-center justify-between text-xs font-semibold text-zinc-400 mb-2">
-          <span>CLIENTES ATENDIDOS EM PIPA ({mapa.codigosClientes?.length || 0})</span>
-          {mapa.pesoTotalPipaKg ? (
-            <span className="text-[11px] text-zinc-500 font-mono">
-              Peso Pipa: {mapa.pesoTotalPipaKg.toLocaleString('pt-BR')} kg
+      {/* SEÇÃO RECOLHÍVEL DE CLIENTES DO MAPA (INICIALMENTE OCULTOS) */}
+      <div className="p-3">
+        <button
+          type="button"
+          onClick={() => {
+            dispararVibracao(25);
+            setMostrarClientes(!mostrarClientes);
+          }}
+          className={`w-full py-2.5 px-3 rounded-xl border flex items-center justify-between text-xs font-bold transition active:scale-[0.99] ${
+            mostrarClientes
+              ? 'bg-[#1e1e24] border-zinc-700 text-white'
+              : 'bg-[#121215] hover:bg-[#16161b] active:bg-[#1c1c22] border-[#27272A] text-zinc-300'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            <Users className="w-4 h-4 text-emerald-400" />
+            <span>
+              Clientes Atendidos em Pipa ({mapa.codigosClientes?.length || 0})
             </span>
-          ) : null}
-        </div>
-
-        {mapa.codigosClientes && mapa.codigosClientes.length > 0 ? (
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            {mapa.codigosClientes.map((codigo, idx) => {
-              const detalhe = mapa.clientesDetalhados?.find(d => d.codigo === codigo);
-              const nomeBar = (catalogoNomes && catalogoNomes[codigo]) || detalhe?.nome;
-              return (
-                <div
-                  key={`${codigo}-${idx}`}
-                  className="flex items-start gap-1.5 bg-[#121215] border border-[#27272A] p-2 rounded-xl"
-                >
-                  <span className="font-mono font-bold text-amber-400 bg-amber-950/40 border border-amber-800/40 px-1.5 py-0.5 rounded text-[11px] shrink-0">
-                    {codigo}
-                  </span>
-                  <span className="text-zinc-200 font-medium truncate leading-tight text-[11px] pt-0.5" title={nomeBar || `Cliente ${codigo}`}>
-                    {nomeBar || `Cliente ${codigo}`}
-                  </span>
-                </div>
-              );
-            })}
+            {mapa.pesoTotalPipaKg ? (
+              <span className="text-[10px] text-zinc-500 font-mono font-normal">
+                • {mapa.pesoTotalPipaKg.toLocaleString('pt-BR')} kg
+              </span>
+            ) : null}
           </div>
-        ) : (
-          <div className="text-center py-3 text-xs text-zinc-500 italic bg-zinc-900/40 rounded-xl border border-dashed border-zinc-800">
-            Nenhum código de cliente anotado
+
+          <div className="flex items-center gap-1.5 text-[11px] font-bold text-amber-400">
+            <span>{mostrarClientes ? 'Ocultar' : 'Ver todos'}</span>
+            {mostrarClientes ? (
+              <ChevronUp className="w-4 h-4" />
+            ) : (
+              <ChevronDown className="w-4 h-4" />
+            )}
+          </div>
+        </button>
+
+        {/* LISTA EXPANSÍVEL (SÓ APARECE QUANDO O OPERADOR CLICAR PARA ABRIR) */}
+        {mostrarClientes && (
+          <div className="mt-2.5 pt-2 border-t border-zinc-800/80 animate-in fade-in duration-150">
+            {mapa.codigosClientes && mapa.codigosClientes.length > 0 ? (
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                {mapa.codigosClientes.map((codigo, idx) => {
+                  const detalhe = mapa.clientesDetalhados?.find(d => d.codigo === codigo);
+                  const nomeBar = (catalogoNomes && catalogoNomes[codigo]) || detalhe?.nome;
+                  return (
+                    <div
+                      key={`${codigo}-${idx}`}
+                      className="flex items-start gap-1.5 bg-[#121215] border border-[#27272A] p-2 rounded-xl"
+                    >
+                      <span className="font-mono font-bold text-amber-400 bg-amber-950/40 border border-amber-800/40 px-1.5 py-0.5 rounded text-[11px] shrink-0">
+                        {codigo}
+                      </span>
+                      <span className="text-zinc-200 font-medium truncate leading-tight text-[11px] pt-0.5" title={nomeBar || `Cliente ${codigo}`}>
+                        {nomeBar || `Cliente ${codigo}`}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="text-center py-3 text-xs text-zinc-500 italic bg-zinc-900/40 rounded-xl border border-dashed border-zinc-800">
+                Nenhum código de cliente anotado
+              </div>
+            )}
           </div>
         )}
 
         {mapa.observacoes && (
-          <div className="mt-2.5 text-[11px] text-zinc-400 bg-zinc-900/60 px-2.5 py-1.5 rounded-lg border border-zinc-800/80">
+          <div className="mt-2 text-[11px] text-zinc-400 bg-zinc-900/60 px-2.5 py-1.5 rounded-lg border border-zinc-800/80">
             <strong className="text-zinc-300">Obs:</strong> {mapa.observacoes}
           </div>
         )}
@@ -210,7 +246,7 @@ export function MapaCardCaderno({
           </div>
         </div>
 
-        {/* Botão de Edição Seguro (Elimina acionamento acidental direto no painel) */}
+        {/* Botão de Edição Seguro */}
         {onEditar && (
           <button
             type="button"
