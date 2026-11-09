@@ -25,64 +25,55 @@ export class FretePipaDatabase extends Dexie {
       configuracoes: 'chave',
     });
 
-    // Seed e inicialização pós-criação
-    this.on('ready', async () => {
-      await this.inicializarBanco();
+    // Evento oficial do Dexie disparado apenas quando o banco é criado pela primeira vez
+    this.on('populate', () => {
+      const registrosIniciais: CatalogoCliente[] = CLIENTES_PIPA_SEED.map(c => ({
+        ...c,
+        atualizadoEm: Date.now(),
+      }));
+      this.catalogoClientes.bulkAdd(registrosIniciais);
+      this.configuracoes.bulkAdd([
+        { chave: 'tarifaPadraoCentavos', valor: TARIFA_PADRAO_CENTAVOS, atualizadoEm: Date.now() },
+        { chave: 'ultimoMotorista', valor: 'DIOGO', atualizadoEm: Date.now() },
+      ]);
     });
   }
 
   /**
-   * Garante a persistência de armazenamento e dados iniciais no IndexedDB.
+   * Inicialização assíncrona não-bloqueante em background.
    */
   async inicializarBanco(): Promise<void> {
     try {
-      // 1. Blindagem contra limpeza do navegador (Storage Persistence API)
+      // 1. Blindagem assíncrona de armazenamento (sem bloquear queries)
       if (typeof window !== 'undefined' && navigator.storage && navigator.storage.persist) {
-        const persistido = await navigator.storage.persisted();
-        if (!persistido) {
-          const concedido = await navigator.storage.persist();
-          if (concedido) {
-            console.info('[Dexie] Persistência de armazenamento blindada com sucesso.');
-          } else {
-            console.warn('[Dexie] Navegador não concedeu persistência irrestrita.');
+        navigator.storage.persisted().then(persistido => {
+          if (!persistido) {
+            navigator.storage.persist().catch(() => {});
           }
-        }
+        }).catch(() => {});
       }
 
-      // 2. Seed inicial do Catálogo de Clientes de Pipa
-      const countClientes = await this.catalogoClientes.count();
-      if (countClientes === 0) {
+      // 2. Garante que se o banco já existia sem seed, insere
+      const count = await this.catalogoClientes.count();
+      if (count === 0) {
         const registrosIniciais: CatalogoCliente[] = CLIENTES_PIPA_SEED.map(c => ({
           ...c,
           atualizadoEm: Date.now(),
         }));
         await this.catalogoClientes.bulkAdd(registrosIniciais);
-        console.info(`[Dexie] Seed inicial: ${registrosIniciais.length} clientes de Pipa carregados.`);
-      }
-
-      // 3. Configurações padrão
-      const tarifaExistente = await this.configuracoes.get('tarifaPadraoCentavos');
-      if (!tarifaExistente) {
-        await this.configuracoes.put({
-          chave: 'tarifaPadraoCentavos',
-          valor: TARIFA_PADRAO_CENTAVOS,
-          atualizadoEm: Date.now(),
-        });
-      }
-
-      const ultimoMotorista = await this.configuracoes.get('ultimoMotorista');
-      if (!ultimoMotorista) {
-        await this.configuracoes.put({
-          chave: 'ultimoMotorista',
-          valor: 'DIOGO',
-          atualizadoEm: Date.now(),
-        });
       }
     } catch (erro) {
-      console.error('[Dexie] Erro durante inicialização do banco local:', erro);
+      console.warn('[Dexie] Inicialização em background não-crítica:', erro);
     }
   }
 }
 
 // Singleton para uso no Client-Side
 export const db = new FretePipaDatabase();
+
+// Dispara inicialização assíncrona leve no browser
+if (typeof window !== 'undefined') {
+  setTimeout(() => {
+    db.inicializarBanco().catch(() => {});
+  }, 100);
+}

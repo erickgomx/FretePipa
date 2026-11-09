@@ -54,11 +54,20 @@ export function PinLockScreen({ aoAutenticarSucesso }: PinLockScreenProps) {
     try {
       // Se estiver offline, verifica contra o PIN memorizado no celular
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        const pinSalvo = await db.configuracoes.get('appPin');
-        if (pinSalvo && pinSalvo.valor === pinParaTestar.trim()) {
+        const pinLocal = typeof window !== 'undefined' ? localStorage.getItem('fretepipa_pin') : null;
+        if (pinLocal && pinLocal === pinParaTestar.trim()) {
           aoAutenticarSucesso(pinParaTestar.trim());
           return;
-        } else if (!pinSalvo) {
+        }
+
+        const pinSalvo = await db.configuracoes.get('appPin');
+        if (pinSalvo && pinSalvo.valor === pinParaTestar.trim()) {
+          if (typeof window !== 'undefined') {
+            localStorage.setItem('fretepipa_pin', pinParaTestar.trim());
+          }
+          aoAutenticarSucesso(pinParaTestar.trim());
+          return;
+        } else if (!pinSalvo && !pinLocal) {
           throw new Error('Primeiro acesso requer conexão para validar o PIN.');
         } else {
           throw new Error('PIN incorreto no acesso offline.');
@@ -83,7 +92,10 @@ export function PinLockScreen({ aoAutenticarSucesso }: PinLockScreenProps) {
         throw new Error(data.erro || 'PIN inválido.');
       }
 
-      // Salva no banco local
+      // Salva no banco local e no localStorage
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('fretepipa_pin', pinParaTestar.trim());
+      }
       await db.configuracoes.put({
         chave: 'appPin',
         valor: pinParaTestar.trim(),
