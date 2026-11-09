@@ -87,8 +87,31 @@ export function normalizarTexto(texto: string = ''): string {
  */
 export function analisarPertenceAPipa(
   endereco: string = '',
-  bairro: string = ''
+  bairro: string = '',
+  clienteCatalogo?: { pertenceAPipa?: boolean; motivoBanimento?: string } | null
 ): ResultadoFiltroPipa {
+  // 0. Decisão manual soberana do operador no catálogo de clientes
+  if (clienteCatalogo) {
+    if (clienteCatalogo.pertenceAPipa === false) {
+      return {
+        pertenceAPipa: false,
+        motivo: clienteCatalogo.motivoBanimento
+          ? `Banido manualmente: ${clienteCatalogo.motivoBanimento}`
+          : 'Cliente banido manualmente (fora da rota de Pipa)',
+        termoDetectado: 'BANIDO MANUAL',
+        segregadoParaRevisao: true,
+      };
+    }
+    if (clienteCatalogo.pertenceAPipa === true) {
+      return {
+        pertenceAPipa: true,
+        motivo: 'Cliente confirmado no catálogo de Pipa',
+        termoDetectado: 'CATÁLOGO PIPA',
+        segregadoParaRevisao: false,
+      };
+    }
+  }
+
   const enderecoNormalizado = normalizarTexto(endereco);
   const bairroNormalizado = normalizarTexto(bairro);
   const textoCompleto = `${bairroNormalizado} ${enderecoNormalizado}`.trim();

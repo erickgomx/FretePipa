@@ -70,8 +70,27 @@ export async function garantirTabelasNeon(): Promise<void> {
       );
     `;
 
+    await sql`
+      CREATE TABLE IF NOT EXISTS clientes (
+        codigo VARCHAR(30) PRIMARY KEY,
+        nome VARCHAR(150) NOT NULL,
+        endereco VARCHAR(250),
+        bairro VARCHAR(100) NOT NULL DEFAULT 'PIPA',
+        pertence_a_pipa BOOLEAN NOT NULL DEFAULT true,
+        motivo_banimento VARCHAR(250),
+        frequencia_uso INTEGER NOT NULL DEFAULT 0,
+        deletado BOOLEAN NOT NULL DEFAULT false,
+        atualizado_em BIGINT NOT NULL
+      );
+    `;
+
+    // Garante colunas adicionais caso tabela já existisse
+    await sql`ALTER TABLE clientes ADD COLUMN IF NOT EXISTS pertence_a_pipa BOOLEAN NOT NULL DEFAULT true;`;
+    await sql`ALTER TABLE clientes ADD COLUMN IF NOT EXISTS motivo_banimento VARCHAR(250);`;
+    await sql`ALTER TABLE clientes ADD COLUMN IF NOT EXISTS deletado BOOLEAN NOT NULL DEFAULT false;`;
+
     tabelasGarantidas = true;
-    console.info('[Neon] Tabelas quinzenas e mapas verificadas/criadas com sucesso no Postgres.');
+    console.info('[Neon] Tabelas quinzenas, mapas e clientes verificadas/criadas com sucesso no Postgres.');
   } catch (erro) {
     console.error('[Neon] Erro ao verificar/criar tabelas automáticas:', erro);
   }

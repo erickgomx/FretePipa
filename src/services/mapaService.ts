@@ -215,6 +215,9 @@ export async function criarMapa(dados: DadosCriacaoMapa): Promise<MapaEntrega> {
           nome: detalhe?.nome || `Cliente ${codigo}`,
           endereco: detalhe?.endereco || 'Praia da Pipa',
           bairro: detalhe?.bairro || 'PIPA',
+          pertenceAPipa: true,
+          sincronizado: false,
+          deletado: false,
           frequenciaUso: 1,
           atualizadoEm: Date.now(),
         });
@@ -338,9 +341,11 @@ export async function recalcularTotaisQuinzena(quinzenaId: string): Promise<void
  * Busca os clientes mais frequentes para o seletor de 1 toque no formulário.
  */
 export async function obterClientesFrequentes(limite: number = 24): Promise<CatalogoCliente[]> {
-  return await db.catalogoClientes
-    .orderBy('frequenciaUso')
-    .reverse()
-    .limit(limite)
+  const ativos = await db.catalogoClientes
+    .filter(c => !c.deletado && c.pertenceAPipa !== false)
     .toArray();
+
+  return ativos
+    .sort((a, b) => (b.frequenciaUso || 0) - (a.frequenciaUso || 0))
+    .slice(0, limite);
 }

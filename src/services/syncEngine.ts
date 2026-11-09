@@ -7,10 +7,12 @@ export interface ResultadoSincronizacao {
   enviados?: {
     quinzenas: number;
     mapas: number;
+    clientes?: number;
   };
   recebidos?: {
     quinzenas: number;
     mapas: number;
+    clientes?: number;
   };
 }
 
@@ -58,8 +60,9 @@ export async function sincronizarComNuvem(): Promise<ResultadoSincronizacao> {
     // 1. Coleta registros pendentes de envio
     const quinzenasPendentes = await db.quinzenas.filter(q => !q.sincronizado).toArray();
     const mapasPendentes = await db.mapas.filter(m => !m.sincronizado).toArray();
+    const clientesPendentes = await db.catalogoClientes.filter(c => !c.sincronizado).toArray();
 
-    if (quinzenasPendentes.length === 0 && mapasPendentes.length === 0) {
+    if (quinzenasPendentes.length === 0 && mapasPendentes.length === 0 && clientesPendentes.length === 0) {
       return {
         sucesso: true,
         mensagem: 'Tudo atualizado! Nenhum registro pendente de envio.',
@@ -82,6 +85,7 @@ export async function sincronizarComNuvem(): Promise<ResultadoSincronizacao> {
       body: JSON.stringify({
         quinzenas: quinzenasPendentes,
         mapas: mapasPendentes,
+        clientes: clientesPendentes,
       }),
       signal: controller.signal,
     });
@@ -102,21 +106,25 @@ export async function sincronizarComNuvem(): Promise<ResultadoSincronizacao> {
     }
 
     // 3. Marca os registros locais como sincronizados
-    await db.transaction('rw', [db.quinzenas, db.mapas], async () => {
+    await db.transaction('rw', [db.quinzenas, db.mapas, db.catalogoClientes], async () => {
       for (const q of quinzenasPendentes) {
         await db.quinzenas.update(q.id, { sincronizado: true });
       }
       for (const m of mapasPendentes) {
         await db.mapas.update(m.id, { sincronizado: true });
       }
+      for (const c of clientesPendentes) {
+        await db.catalogoClientes.update(c.codigo, { sincronizado: true });
+      }
     });
 
     return {
       sucesso: true,
-      mensagem: `Sincronizado com sucesso! (${mapasPendentes.length} mapas, ${quinzenasPendentes.length} quinzenas)`,
+      mensagem: `Sincronizado com sucesso! (${mapasPendentes.length} mapas, ${clientesPendentes.length} clientes)`,
       enviados: {
         quinzenas: quinzenasPendentes.length,
         mapas: mapasPendentes.length,
+        clientes: clientesPendentes.length,
       },
     };
   } catch (err: any) {
@@ -163,10 +171,10 @@ export async function restaurarDadosDaNuvem(): Promise<ResultadoSincronizacao> {
       throw new Error(data.erro || data.mensagem || 'Falha ao buscar dados na nuvem.');
     }
 
-    const { quinzenas, mapas } = data;
+    const { quinzenas, mapas, clientes } = data;
 
     // Merge idempotente no IndexedDB respeitando o maior atualizadoEm
-    await db.transaction('rw', [db.quinzenas, db.mapas], async () => {
+    await db.transaction('rw', [db.quinzenas, db.mapas, db.catalogoClientes], async () => {
       for (const q of quinzenas || []) {
         const local = await db.quinzenas.get(q.id);
         if (!local || q.atualizadoEm >= local.atualizadoEm) {
@@ -180,14 +188,22 @@ export async function restaurarDadosDaNuvem(): Promise<ResultadoSincronizacao> {
           await db.mapas.put({ ...m, sincronizado: true });
         }
       }
+
+      for (const c of clientes || []) {
+        const local = await db.catalogoClientes.get(c.codigo);
+        if (!local || c.atualizadoEm >= local.atualizadoEm) {
+          await db.catalogoClientes.put({ ...c, sincronizado: true });
+        }
+      }
     });
 
     return {
       sucesso: true,
-      mensagem: `Restauração concluída! (${mapas?.length || 0} mapas, ${quinzenas?.length || 0} quinzenas carregadas)`,
+      mensagem: `Restauração concluída! (${mapas?.length || 0} mapas, ${clientes?.length || 0} clientes)`,
       recebidos: {
         quinzenas: quinzenas?.length || 0,
         mapas: mapas?.length || 0,
+        clientes: clientes?.length || 0,
       },
     };
   } catch (err: any) {

@@ -25,10 +25,26 @@ export class FretePipaDatabase extends Dexie {
       configuracoes: 'chave',
     });
 
+    this.version(2).stores({
+      quinzenas: 'id, dataInicio, dataFim, status, sincronizado, atualizadoEm',
+      mapas: 'id, quinzenaId, numeroMapa, motorista, dataOperacao, sincronizado, deletado, atualizadoEm',
+      catalogoClientes: 'codigo, nome, bairro, pertenceAPipa, sincronizado, deletado, frequenciaUso, atualizadoEm',
+      configuracoes: 'chave',
+    }).upgrade(tx => {
+      return tx.table('catalogoClientes').toCollection().modify(cliente => {
+        if (cliente.pertenceAPipa === undefined) cliente.pertenceAPipa = true;
+        if (cliente.sincronizado === undefined) cliente.sincronizado = false;
+        if (cliente.deletado === undefined) cliente.deletado = false;
+      });
+    });
+
     // Evento oficial do Dexie disparado apenas quando o banco é criado pela primeira vez
     this.on('populate', () => {
       const registrosIniciais: CatalogoCliente[] = CLIENTES_PIPA_SEED.map(c => ({
         ...c,
+        pertenceAPipa: true,
+        sincronizado: false,
+        deletado: false,
         atualizadoEm: Date.now(),
       }));
       this.catalogoClientes.bulkAdd(registrosIniciais);
@@ -58,6 +74,9 @@ export class FretePipaDatabase extends Dexie {
       if (count === 0) {
         const registrosIniciais: CatalogoCliente[] = CLIENTES_PIPA_SEED.map(c => ({
           ...c,
+          pertenceAPipa: true,
+          sincronizado: false,
+          deletado: false,
           atualizadoEm: Date.now(),
         }));
         await this.catalogoClientes.bulkAdd(registrosIniciais);

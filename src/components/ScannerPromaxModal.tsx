@@ -194,14 +194,24 @@ export function ScannerPromaxModal({ aoFechar, aoMapaCriado }: ScannerPromaxModa
         setDataOperacao(ocr.dataFolha);
       }
 
-      // Aplica o Geofencing Lógico Pipa em cada entrega
+      // Busca clientes conhecidos no catálogo local para respeitar decisões manuais/banimentos
+      const codigosExtraidos = (ocr.entregas || []).map((e: any) => String(e.codigoCliente).trim());
+      const clientesConhecidos = await db.catalogoClientes
+        .where('codigo')
+        .anyOf(codigosExtraidos)
+        .toArray();
+      const mapaCatalogo = new Map(clientesConhecidos.map(c => [c.codigo, c]));
+
+      // Aplica o Geofencing Lógico Pipa em cada entrega com prioridade para o catálogo manual
       const entregasProcessadas: ItemEntregaProcessado[] = (ocr.entregas || []).map((ent: any) => {
-        const filtro = analisarPertenceAPipa(ent.endereco, ent.bairro);
+        const codigoTrim = String(ent.codigoCliente).trim();
+        const doCatalogo = mapaCatalogo.get(codigoTrim);
+        const filtro = analisarPertenceAPipa(ent.endereco, ent.bairro, doCatalogo);
         return {
-          codigoCliente: String(ent.codigoCliente).trim(),
-          nomeCliente: ent.nomeCliente || 'Ponto de Venda',
-          endereco: ent.endereco || '',
-          bairro: ent.bairro || 'PIPA',
+          codigoCliente: codigoTrim,
+          nomeCliente: doCatalogo?.nome || ent.nomeCliente || 'Ponto de Venda',
+          endereco: ent.endereco || doCatalogo?.endereco || '',
+          bairro: ent.bairro || doCatalogo?.bairro || 'PIPA',
           pesoKg: typeof ent.pesoKg === 'number' ? ent.pesoKg : undefined,
           temRetornavel: Boolean(ent.temRetornavel),
           filtroPipa: filtro,
@@ -602,7 +612,11 @@ export function ScannerPromaxModal({ aoFechar, aoMapaCriado }: ScannerPromaxModa
                   </div>
 
                   <div className="text-right shrink-0">
-                    {ent.filtroPipa.pertenceAPipa ? (
+                    {ent.filtroPipa.termoDetectado === 'BANIDO MANUAL' ? (
+                      <span className="text-[10px] font-bold text-rose-300 bg-rose-950/80 border border-rose-800 px-1.5 py-0.5 rounded">
+                        BANIDO
+                      </span>
+                    ) : ent.filtroPipa.pertenceAPipa ? (
                       <span className="text-[10px] font-bold text-emerald-400 bg-emerald-950/60 px-1.5 py-0.5 rounded">
                         PIPA
                       </span>

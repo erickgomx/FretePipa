@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { obterConexaoNeon, garantirTabelasNeon } from '@/db/neonClient';
-import { quinzenasTable, mapasTable } from '@/db/schemaNeon';
-import { sql, eq } from 'drizzle-orm';
+import { quinzenasTable, mapasTable, clientesTable } from '@/db/schemaNeon';
+import { sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { QuinzenaSchema, MapaEntregaSchema } from '@/types/domain';
+import { QuinzenaSchema, MapaEntregaSchema, CatalogoClienteSchema } from '@/types/domain';
 
 const SyncBatchPayloadSchema = z.object({
   quinzenas: z.array(QuinzenaSchema).default([]),
   mapas: z.array(MapaEntregaSchema).default([]),
+  clientes: z.array(CatalogoClienteSchema).default([]),
 });
 
 /**
@@ -49,9 +50,10 @@ export async function GET(req: NextRequest) {
 
     await garantirTabelasNeon();
 
-    const [todasQuinzenas, todosMapas] = await Promise.all([
+    const [todasQuinzenas, todosMapas, todosClientes] = await Promise.all([
       db.select().from(quinzenasTable),
       db.select().from(mapasTable),
+      db.select().from(clientesTable),
     ]);
 
     return NextResponse.json({
@@ -59,6 +61,7 @@ export async function GET(req: NextRequest) {
       configurado: true,
       quinzenas: todasQuinzenas,
       mapas: todosMapas,
+      clientes: todosClientes,
     });
   } catch (erro: any) {
     console.error('[API Sync GET] Erro ao restaurar dados da nuvem:', erro);
@@ -105,9 +108,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { quinzenas, mapas } = parseResult.data;
+    const { quinzenas, mapas, clientes } = parseResult.data;
     let quinzenasAtualizadas = 0;
     let mapasAtualizados = 0;
+    let clientesAtualizados = 0;
 
     // 1. Upsert Idempotente de Quinzenas
     for (const q of quinzenas) {
@@ -180,12 +184,45 @@ export async function POST(req: NextRequest) {
       mapasAtualizados++;
     }
 
+    // 3. Upsert Idempotente de Clientes (Sem Duplicação por Código)
+    for (const c of clientes) {
+      await db
+        .insert(clientesTable)
+        .values({
+          codigo: c.codigo,
+          nome: c.nome,
+          endereco: c.endereco || null,
+          bairro: c.bairro || 'PIPA',
+          pertenceAPipa: c.pertenceAPipa ?? true,
+          motivoBanimento: c.motivoBanimento || null,
+          frequenciaUso: c.frequenciaUso || 0,
+          deletado: c.deletado ?? false,
+          atualizadoEm: c.atualizadoEm,
+        })
+        .onConflictDoUpdate({
+          target: clientesTable.codigo,
+          set: {
+            nome: c.nome,
+            endereco: c.endereco || null,
+            bairro: c.bairro || 'PIPA',
+            pertenceAPipa: c.pertenceAPipa ?? true,
+            motivoBanimento: c.motivoBanimento || null,
+            frequenciaUso: c.frequenciaUso || 0,
+            deletado: c.deletado ?? false,
+            atualizadoEm: c.atualizadoEm,
+          },
+          where: sql`${clientesTable.atualizadoEm} <= ${c.atualizadoEm}`,
+        });
+      clientesAtualizados++;
+    }
+
     return NextResponse.json({
       sucesso: true,
       configurado: true,
       sincronizados: {
         quinzenas: quinzenasAtualizadas,
         mapas: mapasAtualizados,
+        clientes: clientesAtualizados,
       },
     });
   } catch (erro: any) {

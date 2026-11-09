@@ -3,7 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { BookOpen, CalendarRange, Settings } from 'lucide-react';
+import { BookOpen, CalendarRange, Users, Settings } from 'lucide-react';
 
 export function BottomNav() {
   const pathname = usePathname();
@@ -22,6 +22,12 @@ export function BottomNav() {
       ativo: pathname.startsWith('/quinzenas'),
     },
     {
+      nome: 'Clientes',
+      href: '/clientes',
+      icone: Users,
+      ativo: pathname.startsWith('/clientes'),
+    },
+    {
       nome: 'Ajustes',
       href: '/configuracoes',
       icone: Settings,
@@ -37,7 +43,7 @@ export function BottomNav() {
 
   return (
     <nav className="fixed bottom-0 left-0 right-0 z-40 bg-[#121215]/95 backdrop-blur-md border-t border-[#27272A] px-2 py-1.5 max-w-lg mx-auto safe-area-bottom">
-      <div className="grid grid-cols-3 gap-1">
+      <div className="grid grid-cols-4 gap-1">
         {rotas.map(rota => {
           const Icone = rota.icone;
           return (

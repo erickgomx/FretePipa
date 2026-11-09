@@ -30,3 +30,15 @@ export const mapasTable = pgTable('mapas', {
   deletado: boolean('deletado').notNull().default(false),
   atualizadoEm: bigint('atualizado_em', { mode: 'number' }).notNull(),
 });
+
+export const clientesTable = pgTable('clientes', {
+  codigo: varchar('codigo', { length: 30 }).primaryKey(),
+  nome: varchar('nome', { length: 150 }).notNull(),
+  endereco: varchar('endereco', { length: 250 }),
+  bairro: varchar('bairro', { length: 100 }).notNull().default('PIPA'),
+  pertenceAPipa: boolean('pertence_a_pipa').notNull().default(true),
+  motivoBanimento: varchar('motivo_banimento', { length: 250 }),
+  frequenciaUso: integer('frequencia_uso').notNull().default(0),
+  deletado: boolean('deletado').notNull().default(false),
+  atualizadoEm: bigint('atualizado_em', { mode: 'number' }).notNull(),
+});

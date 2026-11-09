@@ -44,11 +44,15 @@ export const QuinzenaSchema = z.object({
 });
 
 export const CatalogoClienteSchema = z.object({
-  codigo: z.string().trim().min(1),
-  nome: z.string(),
+  codigo: z.string().trim().min(1, 'Código é obrigatório'),
+  nome: z.string().trim().min(1, 'Nome do cliente é obrigatório'),
   endereco: z.string().optional(),
   bairro: z.string().default('PIPA'),
+  pertenceAPipa: z.boolean().default(true),
+  motivoBanimento: z.string().optional(),
   frequenciaUso: z.number().default(0),
+  sincronizado: z.boolean().default(false),
+  deletado: z.boolean().default(false),
   atualizadoEm: z.number().default(() => Date.now()),
 });
 

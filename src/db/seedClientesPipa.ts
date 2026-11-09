@@ -1,6 +1,6 @@
 import { CatalogoCliente } from '@/types/domain';
 
-export const CLIENTES_PIPA_SEED: Omit<CatalogoCliente, 'atualizadoEm'>[] = [
+export const CLIENTES_PIPA_SEED: Omit<CatalogoCliente, 'atualizadoEm' | 'pertenceAPipa' | 'sincronizado' | 'deletado'>[] = [
   {
     codigo: '78447',
     nome: 'TRIO RESTO GRILL',
