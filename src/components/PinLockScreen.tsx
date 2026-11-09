@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Truck, Lock, Delete, ArrowRight, AlertCircle, ShieldCheck } from 'lucide-react';
+import { Lock, Delete, ArrowRight, AlertCircle, Waves } from 'lucide-react';
 import { db } from '@/db/localDb';
 
 interface PinLockScreenProps {
@@ -26,9 +26,8 @@ export function PinLockScreen({ aoAutenticarSucesso }: PinLockScreenProps) {
     const novoPin = pin + digito;
     setPin(novoPin);
 
-    // Auto-submissão inteligente se atingir 4 dígitos (padrão mais comum)
+    // Auto-submissão inteligente se atingir 4 dígitos
     if (novoPin.length === 4) {
-      // Dispara verificação
       submeterPin(novoPin);
     }
   };
@@ -60,7 +59,7 @@ export function PinLockScreen({ aoAutenticarSucesso }: PinLockScreenProps) {
           aoAutenticarSucesso(pinParaTestar.trim());
           return;
         } else if (!pinSalvo) {
-          throw new Error('Primeiro acesso requer conexão com a internet para validar seu PIN.');
+          throw new Error('Primeiro acesso requer conexão para validar o PIN.');
         } else {
           throw new Error('PIN incorreto no acesso offline.');
         }
@@ -84,7 +83,7 @@ export function PinLockScreen({ aoAutenticarSucesso }: PinLockScreenProps) {
         throw new Error(data.erro || 'PIN inválido.');
       }
 
-      // PIN validado com sucesso! Salva localmente de forma segura
+      // Salva no banco local
       await db.configuracoes.put({
         chave: 'appPin',
         valor: pinParaTestar.trim(),
@@ -102,35 +101,47 @@ export function PinLockScreen({ aoAutenticarSucesso }: PinLockScreenProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#09090B] flex flex-col justify-between max-w-lg mx-auto p-6 select-none">
-      {/* CABEÇALHO COM LOGOTIPO */}
-      <div className="text-center pt-8 space-y-3">
-        <div className="w-20 h-20 mx-auto rounded-3xl bg-[#18181B] border-2 border-emerald-500/40 flex items-center justify-center shadow-xl shadow-emerald-950/40">
-          <Truck className="w-10 h-10 text-emerald-400" />
+    <div className="fixed inset-0 z-50 bg-[#0A0A0C] flex flex-col justify-between max-w-lg mx-auto p-5 select-none overflow-y-auto">
+      {/* CABEÇALHO COM A LOGO OFICIAL FRETEPIPA */}
+      <div className="text-center pt-4 space-y-3">
+        <div className="relative w-full max-w-[280px] mx-auto rounded-3xl overflow-hidden border border-zinc-800/80 shadow-2xl shadow-emerald-950/20 bg-black/60 aspect-[16/9] flex items-center justify-center">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/logo.jpg"
+            alt="FretePipa — Logo Oficial"
+            className="w-full h-full object-cover"
+          />
         </div>
 
         <div>
-          <h1 className="text-2xl font-black text-white tracking-tight">FretePipa</h1>
-          <p className="text-xs font-semibold text-zinc-400 mt-0.5">
-            Controle de Transbordo & Fretes • Pipa RN
+          <h1 className="text-2xl font-black tracking-tight leading-none">
+            <span className="text-white">FRETE</span>
+            <span className="text-[#EAB308]">PIPA</span>
+          </h1>
+          <p className="text-[11px] font-bold text-zinc-400 mt-1 uppercase tracking-widest flex items-center justify-center gap-1.5">
+            <span>Transbordo</span>
+            <span className="text-zinc-600">•</span>
+            <span>Auditoria</span>
+            <span className="text-zinc-600">•</span>
+            <span className="text-emerald-400">Pipa RN</span>
           </p>
         </div>
 
-        <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-zinc-900 border border-zinc-800 rounded-full text-xs text-zinc-400 font-medium">
-          <Lock className="w-3.5 h-3.5 text-amber-400" />
-          <span>Digite o PIN de Acesso</span>
+        <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-zinc-900/90 border border-zinc-800 rounded-full text-xs text-zinc-400 font-medium">
+          <Lock className="w-3.5 h-3.5 text-[#EAB308]" />
+          <span>Digite o PIN de Acesso Operacional</span>
         </div>
       </div>
 
-      {/* INDICADORES DO PIN (DOTS) */}
-      <div className="py-4 text-center space-y-3">
+      {/* INDICADORES DO PIN (DOTS COM CORES DA MARCA) */}
+      <div className="py-2 text-center space-y-2.5">
         <div className="flex items-center justify-center gap-4">
           {[0, 1, 2, 3].map(idx => (
             <div
               key={idx}
               className={`w-4 h-4 rounded-full transition-all duration-200 border-2 ${
                 pin.length > idx
-                  ? 'bg-emerald-400 border-emerald-400 scale-125 shadow-lg shadow-emerald-500/50'
+                  ? 'bg-[#EAB308] border-[#EAB308] scale-125 shadow-lg shadow-amber-500/50'
                   : 'bg-zinc-800 border-zinc-700'
               }`}
             />
@@ -145,22 +156,22 @@ export function PinLockScreen({ aoAutenticarSucesso }: PinLockScreenProps) {
         )}
 
         {isVerificando && (
-          <p className="text-xs text-amber-400 font-bold animate-pulse">
+          <p className="text-xs text-[#EAB308] font-bold animate-pulse">
             Validando credencial...
           </p>
         )}
       </div>
 
       {/* TECLADO NUMÉRICO TÁTIL OUTDOOR */}
-      <div className="w-full max-w-xs mx-auto pb-6 space-y-3">
-        <div className="grid grid-cols-3 gap-3 text-center">
+      <div className="w-full max-w-xs mx-auto pb-4 space-y-2.5">
+        <div className="grid grid-cols-3 gap-2.5 text-center">
           {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(num => (
             <button
               key={num}
               type="button"
               disabled={isVerificando}
               onClick={() => handleDigito(num)}
-              className="h-16 rounded-2xl bg-[#18181B] hover:bg-zinc-800 active:bg-emerald-600/30 border border-[#27272A] text-2xl font-black text-white active:scale-95 transition shadow-md flex items-center justify-center"
+              className="h-14 rounded-2xl bg-[#161619] hover:bg-zinc-800 active:bg-emerald-600/30 border border-[#27272A] text-2xl font-black text-white active:scale-95 transition shadow-md flex items-center justify-center"
             >
               {num}
             </button>
@@ -171,7 +182,7 @@ export function PinLockScreen({ aoAutenticarSucesso }: PinLockScreenProps) {
             type="button"
             disabled={isVerificando}
             onClick={handleLimpar}
-            className="h-16 rounded-2xl bg-zinc-900/60 hover:bg-zinc-800 active:bg-zinc-700 border border-zinc-800 text-xs font-bold text-zinc-400 active:scale-95 transition flex items-center justify-center uppercase"
+            className="h-14 rounded-2xl bg-zinc-900/60 hover:bg-zinc-800 active:bg-zinc-700 border border-zinc-800 text-xs font-bold text-zinc-400 active:scale-95 transition flex items-center justify-center uppercase"
           >
             Limpar
           </button>
@@ -180,7 +191,7 @@ export function PinLockScreen({ aoAutenticarSucesso }: PinLockScreenProps) {
             type="button"
             disabled={isVerificando}
             onClick={() => handleDigito('0')}
-            className="h-16 rounded-2xl bg-[#18181B] hover:bg-zinc-800 active:bg-emerald-600/30 border border-[#27272A] text-2xl font-black text-white active:scale-95 transition shadow-md flex items-center justify-center"
+            className="h-14 rounded-2xl bg-[#161619] hover:bg-zinc-800 active:bg-emerald-600/30 border border-[#27272A] text-2xl font-black text-white active:scale-95 transition shadow-md flex items-center justify-center"
           >
             0
           </button>
@@ -189,7 +200,7 @@ export function PinLockScreen({ aoAutenticarSucesso }: PinLockScreenProps) {
             type="button"
             disabled={isVerificando}
             onClick={handleApagar}
-            className="h-16 rounded-2xl bg-zinc-900/60 hover:bg-zinc-800 active:bg-zinc-700 border border-zinc-800 text-zinc-400 active:scale-95 transition flex items-center justify-center"
+            className="h-14 rounded-2xl bg-zinc-900/60 hover:bg-zinc-800 active:bg-zinc-700 border border-zinc-800 text-zinc-400 active:scale-95 transition flex items-center justify-center"
           >
             <Delete className="w-6 h-6" />
           </button>
@@ -201,9 +212,9 @@ export function PinLockScreen({ aoAutenticarSucesso }: PinLockScreenProps) {
             type="button"
             disabled={isVerificando}
             onClick={() => submeterPin()}
-            className="w-full h-12 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm rounded-xl flex items-center justify-center gap-1.5 transition active:scale-95"
+            className="w-full h-12 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm rounded-xl flex items-center justify-center gap-1.5 transition active:scale-95 shadow-md shadow-emerald-950/40"
           >
-            <span>Acessar</span>
+            <span>Acessar FretePipa</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         )}

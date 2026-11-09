@@ -9,7 +9,6 @@ export function SyncStatusHeader() {
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const [mounted, setMounted] = useState<boolean>(false);
 
-  // Monitora alterações na conectividade da rede
   useEffect(() => {
     setMounted(true);
     setIsOnline(navigator.onLine);
@@ -26,7 +25,6 @@ export function SyncStatusHeader() {
     };
   }, []);
 
-  // Conta registros locais pendentes de envio à nuvem
   const pendencias = useLiveQuery(async () => {
     try {
       const mapasPendentes = await db.mapas.filter(m => !m.sincronizado).count();
@@ -39,52 +37,76 @@ export function SyncStatusHeader() {
 
   if (!mounted) {
     return (
-      <header className="sticky top-0 z-40 bg-[#09090B]/95 backdrop-blur border-b border-[#27272A] px-4 py-2.5 flex items-center justify-between text-xs font-semibold">
-        <div className="flex items-center gap-2 text-zinc-400">
-          <span className="w-2.5 h-2.5 rounded-full bg-zinc-600 animate-pulse" />
-          <span>Carregando FretePipa...</span>
+      <header className="sticky top-0 z-40 bg-[#0A0A0C]/95 backdrop-blur border-b border-[#222226] px-4 py-2.5 flex items-center justify-between text-xs">
+        <div className="flex items-center gap-2">
+          <div className="w-6 h-6 rounded-lg bg-zinc-800 animate-pulse" />
+          <span className="font-black tracking-tight text-sm">
+            <span className="text-white">FRETE</span>
+            <span className="text-[#EAB308]">PIPA</span>
+          </span>
         </div>
       </header>
     );
   }
 
   return (
-    <header className="sticky top-0 z-40 bg-[#09090B]/95 backdrop-blur border-b border-[#27272A] px-4 py-2.5 flex items-center justify-between text-xs font-medium">
-      {/* Indicador de Conexão */}
+    <header className="sticky top-0 z-40 bg-[#0A0A0C]/95 backdrop-blur-md border-b border-[#222226] px-3.5 py-2.5 flex items-center justify-between text-xs font-medium">
+      {/* MARCA FRETEPIPA */}
       <div className="flex items-center gap-2">
-        {isOnline ? (
-          <div className="flex items-center gap-1.5 text-emerald-400 bg-emerald-950/40 border border-emerald-800/50 px-2.5 py-1 rounded-full">
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
-            </span>
-            <Wifi className="w-3.5 h-3.5" />
-            <span className="font-semibold tracking-wide">ONLINE</span>
+        <div className="w-8 h-8 rounded-xl overflow-hidden border border-zinc-700/80 bg-black flex items-center justify-center shrink-0 shadow-md">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/icon.svg" alt="FretePipa" className="w-full h-full object-cover" />
+        </div>
+        <div className="leading-none">
+          <div className="font-black text-sm tracking-tight">
+            <span className="text-white">FRETE</span>
+            <span className="text-[#EAB308]">PIPA</span>
           </div>
-        ) : (
-          <div className="flex items-center gap-1.5 text-amber-300 bg-amber-950/50 border border-amber-800/60 px-2.5 py-1 rounded-full">
-            <WifiOff className="w-3.5 h-3.5 text-amber-400" />
-            <span className="font-semibold tracking-wide">OFFLINE • SALVO NO CELULAR</span>
-          </div>
-        )}
+          <span className="text-[9px] font-bold text-zinc-500 uppercase tracking-wider">
+            Transbordo & Frete
+          </span>
+        </div>
       </div>
 
-      {/* Indicador de Sincronização / Pendências */}
+      {/* STATUS ONLINE E SINCRONIZAÇÃO */}
       <div className="flex items-center gap-1.5">
-        {pendencias && pendencias > 0 ? (
+        {/* Status Conexão */}
+        {isOnline ? (
           <div
-            title={`${pendencias} registro(s) pendente(s) de envio à nuvem`}
-            className="flex items-center gap-1.5 text-amber-400 bg-amber-950/30 border border-amber-800/50 px-2.5 py-1 rounded-full"
+            title="Conectado à internet"
+            className="flex items-center gap-1 text-emerald-400 bg-emerald-950/40 border border-emerald-800/50 px-2 py-0.5 rounded-full text-[11px] font-bold"
           >
-            <CloudUpload className="w-3.5 h-3.5 animate-pulse" />
-            <span>
-              <strong className="font-bold">{pendencias}</strong> pendente{pendencias > 1 ? 's' : ''}
+            <span className="relative flex h-1.5 w-1.5">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500" />
             </span>
+            <span>Online</span>
           </div>
         ) : (
-          <div className="flex items-center gap-1 text-zinc-400 bg-zinc-900 border border-zinc-800 px-2.5 py-1 rounded-full">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-            <span className="text-[11px] text-zinc-300">100% Sincronizado</span>
+          <div
+            title="Sem internet — Dados salvos no celular"
+            className="flex items-center gap-1 text-amber-300 bg-amber-950/60 border border-amber-800/70 px-2 py-0.5 rounded-full text-[11px] font-bold"
+          >
+            <WifiOff className="w-3 h-3 text-amber-400" />
+            <span>Offline</span>
+          </div>
+        )}
+
+        {/* Status Sincronização */}
+        {pendencias && pendencias > 0 ? (
+          <div
+            title={`${pendencias} item(s) salvo(s) no celular aguardando sincronização com a nuvem`}
+            className="flex items-center gap-1 text-amber-400 bg-amber-950/30 border border-amber-800/50 px-2 py-0.5 rounded-full text-[11px]"
+          >
+            <CloudUpload className="w-3 h-3 animate-pulse" />
+            <span className="font-mono font-bold">{pendencias}</span>
+          </div>
+        ) : (
+          <div
+            title="Todos os dados salvos e sincronizados com a nuvem"
+            className="flex items-center gap-1 text-zinc-400 bg-zinc-900 border border-zinc-800 px-2 py-0.5 rounded-full text-[11px]"
+          >
+            <CheckCircle2 className="w-3 h-3 text-emerald-500" />
           </div>
         )}
       </div>

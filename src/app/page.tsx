@@ -132,12 +132,12 @@ export default function CadernoPage() {
         </div>
       </section>
 
-      {/* BOTÕES DE AÇÃO: NOVO MAPA & ESCANEAR FOLHA OCR */}
+      {/* BOTÕES DE AÇÃO: NOVO MAPA & ESCANEAR FOLHA OCR COM CORES DA MARCA */}
       <section className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         <button
           type="button"
           onClick={handleAbrirNovoMapa}
-          className="min-h-[58px] bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-black text-sm rounded-2xl flex items-center justify-center gap-2.5 shadow-xl shadow-emerald-950/60 transition active:scale-[0.98] border border-emerald-500/50"
+          className="min-h-[58px] bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-black text-sm rounded-2xl flex items-center justify-center gap-2.5 shadow-xl shadow-emerald-950/60 transition active:scale-[0.98] border border-emerald-500/40"
         >
           <div className="bg-white/20 p-1.5 rounded-xl">
             <Plus className="w-5 h-5 text-white stroke-[3]" />
@@ -151,7 +151,7 @@ export default function CadernoPage() {
             dispararVibracao(40);
             setModalOcrAberto(true);
           }}
-          className="min-h-[58px] bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 active:from-amber-700 active:to-amber-600 text-black font-black text-sm rounded-2xl flex items-center justify-center gap-2.5 shadow-xl shadow-amber-950/40 transition active:scale-[0.98] border border-amber-400"
+          className="min-h-[58px] bg-gradient-to-r from-[#EAB308] to-[#CA8A04] hover:from-[#FACC15] hover:to-[#EAB308] active:from-[#CA8A04] active:to-[#A16207] text-black font-black text-sm rounded-2xl flex items-center justify-center gap-2.5 shadow-xl shadow-amber-950/50 transition active:scale-[0.98] border border-[#FACC15]"
         >
           <div className="bg-black/15 p-1.5 rounded-xl">
             <Camera className="w-5 h-5 text-black stroke-[2.5]" />
