@@ -32,9 +32,10 @@ export function gerarTextoRelatorioDia(mapas: MapaEntrega[], dataIso: string): s
   const dataFormatada = formatarDataBR(dataIso);
   const totalViagens = mapas.reduce((acc, m) => acc + m.quantidadeViagens, 0);
   const totalCentavos = mapas.reduce((acc, m) => acc + m.valorTotalCentavos, 0);
+  const totalCaminhoes = mapas.length;
 
   let texto = `🚚 *FRETE PIPA — DIÁRIO DE TRANSBORDO*\n`;
-  texto += `📅 *DATA:* ${dataFormatada}\n`;
+  texto += `📅 *DATA:* ${dataFormatada}${totalCaminhoes > 1 ? ` (${totalCaminhoes} CAMINHÕES)` : ''}\n`;
   texto += `━━━━━━━━━━━━━━━━━━━━━\n\n`;
 
   if (mapas.length === 0) {
@@ -43,6 +44,9 @@ export function gerarTextoRelatorioDia(mapas: MapaEntrega[], dataIso: string): s
   }
 
   mapas.forEach((mapa, idx) => {
+    if (totalCaminhoes > 1) {
+      texto += `🚛 *CAMINHÃO ${idx + 1} de ${totalCaminhoes}:*\n`;
+    }
     texto += `📦 *MAPA:* ${mapa.numeroMapa} | *MOTORISTA:* ${mapa.motorista}\n`;
     texto += `🔹 *Carga:* ${mapa.tipoCarga.toUpperCase()}${mapa.pesoTotalPipaKg ? ` (${mapa.pesoTotalPipaKg} kg)` : ''}\n`;
     texto += `🔹 *Viagens:* ${mapa.quantidadeViagens} viagens (${formatarMoeda(mapa.valorTotalCentavos)})\n`;
@@ -64,7 +68,7 @@ export function gerarTextoRelatorioDia(mapas: MapaEntrega[], dataIso: string): s
   });
 
   texto += `\n━━━━━━━━━━━━━━━━━━━━━\n`;
-  texto += `⭐ *TOTAL DO DIA:* ${totalViagens} VIAGENS\n`;
+  texto += `⭐ *TOTAL DO DIA${totalCaminhoes > 1 ? ` (${totalCaminhoes} CAMINHÕES)` : ''}:* ${totalViagens} VIAGENS\n`;
   texto += `💰 *VALOR TOTAL:* ${formatarMoeda(totalCentavos)}\n`;
 
   return texto;

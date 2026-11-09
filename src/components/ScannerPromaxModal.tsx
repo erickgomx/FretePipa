@@ -2,6 +2,7 @@
 'use client';
 
 import React, { useState, useRef } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Camera,
   Upload,
@@ -54,6 +55,18 @@ export function ScannerPromaxModal({ aoFechar, aoMapaCriado }: ScannerPromaxModa
   const [itensEntregas, setItensEntregas] = useState<ItemEntregaProcessado[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Monitora outros mapas existentes nesta mesma data para ocasiões de múltiplos caminhões
+  const outrosMapasNoDia = useLiveQuery(async () => {
+    try {
+      if (!dataOperacao) return [];
+      return await db.mapas
+        .filter(m => !m.deletado && m.dataOperacao === dataOperacao)
+        .toArray();
+    } catch {
+      return [];
+    }
+  }, [dataOperacao]);
 
   const dispararVibracao = (duracao: number = 35) => {
     if (typeof window !== 'undefined' && navigator.vibrate) {
@@ -441,6 +454,30 @@ export function ScannerPromaxModal({ aoFechar, aoMapaCriado }: ScannerPromaxModa
         {/* ETAPA 2: REVISÃO DOS DADOS EXTRAÍDOS & FILTRO PIPA */}
         {etapa === 'revisao' && (
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            {/* AVISO QUANDO JÁ EXISTEM OUTROS CAMINHÕES NESTA MESMA DATA */}
+            {outrosMapasNoDia && outrosMapasNoDia.length > 0 && (
+              <div className="bg-amber-500/10 border border-amber-500/30 p-3 rounded-2xl text-xs text-amber-200 flex items-start gap-2.5">
+                <Truck className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-bold text-amber-300">
+                    {outrosMapasNoDia.length === 1
+                      ? `Já existe 1 outro caminhão nesta data (${outrosMapasNoDia[0].numeroMapa} - ${outrosMapasNoDia[0].motorista}):`
+                      : `Já existem ${outrosMapasNoDia.length} caminhões registrados nesta data:`}
+                  </span>
+                  <div className="text-[11px] text-zinc-300 space-y-0.5 mt-1">
+                    {outrosMapasNoDia.map((m, idx) => (
+                      <div key={m.id} className="font-mono">
+                        • Caminhão #{idx + 1}: Mapa <strong>{m.numeroMapa}</strong> ({m.motorista}) — {m.quantidadeViagens}v
+                      </div>
+                    ))}
+                  </div>
+                  <p className="text-[10px] text-zinc-400 pt-1">
+                    Este novo mapa será somado como o <strong>Caminhão #{outrosMapasNoDia.length + 1}</strong> do dia.
+                  </p>
+                </div>
+              </div>
+            )}
+
             {/* LINHA 1: MAPA, MOTORISTA E DATA */}
             <div className="grid grid-cols-3 gap-2">
               <div className="col-span-1">

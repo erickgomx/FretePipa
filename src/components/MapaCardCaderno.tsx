@@ -23,9 +23,16 @@ import {
 interface MapaCardCadernoProps {
   mapa: MapaEntrega;
   onEditar?: (mapa: MapaEntrega) => void;
+  posicaoNoDia?: number;
+  totalNoDia?: number;
 }
 
-export function MapaCardCaderno({ mapa, onEditar }: MapaCardCadernoProps) {
+export function MapaCardCaderno({
+  mapa,
+  onEditar,
+  posicaoNoDia,
+  totalNoDia,
+}: MapaCardCadernoProps) {
   const [isUpdating, setIsUpdating] = useState<boolean>(false);
 
   // Busca nomes dos estabelecimentos correspondentes aos códigos no catálogo local
@@ -107,9 +114,17 @@ export function MapaCardCaderno({ mapa, onEditar }: MapaCardCadernoProps) {
               <span className="text-zinc-600">•</span>
               <span className="text-zinc-300 font-bold">{mapa.motorista}</span>
             </div>
-            <div className="flex items-center gap-1 text-base font-black text-white tracking-tight">
-              <Hash className="w-4 h-4 text-emerald-400" />
-              <span>MAPA {mapa.numeroMapa}</span>
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-1 text-base font-black text-white tracking-tight">
+                <Hash className="w-4 h-4 text-emerald-400" />
+                <span>MAPA {mapa.numeroMapa}</span>
+              </div>
+              {totalNoDia !== undefined && totalNoDia > 1 && (
+                <span className="bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-black px-2 py-0.5 rounded-md uppercase tracking-wider flex items-center gap-1">
+                  <Truck className="w-3 h-3 text-amber-400" />
+                  <span>Caminhão {posicaoNoDia || 1}/{totalNoDia}</span>
+                </span>
+              )}
             </div>
           </div>
         </div>

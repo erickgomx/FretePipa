@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { db } from '@/db/localDb';
 import {
   MapaEntrega,
   TipoCarga,
@@ -57,6 +59,22 @@ export function FormularioMapaModal({
   const inputCodigoRef = useRef<HTMLInputElement>(null);
 
   const motoristasSugeridos = ['DIOGO', 'PAULO', 'MARCOS', 'ERISVALDO'];
+
+  // Busca outros mapas já cadastrados na mesma data para controle de múltiplos caminhões
+  const outrosMapasNoDia = useLiveQuery(async () => {
+    try {
+      if (!dataOperacao) return [];
+      const todos = await db.mapas
+        .filter(m => !m.deletado && m.dataOperacao === dataOperacao)
+        .toArray();
+      if (mapaParaEditar) {
+        return todos.filter(m => m.id !== mapaParaEditar.id);
+      }
+      return todos;
+    } catch {
+      return [];
+    }
+  }, [dataOperacao, mapaParaEditar]);
 
   // Carrega dados iniciais e clientes frequentes
   useEffect(() => {
@@ -230,10 +248,16 @@ export function FormularioMapaModal({
             </div>
             <div>
               <h2 className="text-base font-black text-white">
-                {mapaParaEditar ? `Editar Mapa ${mapaParaEditar.numeroMapa}` : 'Lançar Novo Mapa / Caminhão'}
+                {mapaParaEditar
+                  ? `Editar Mapa ${mapaParaEditar.numeroMapa}`
+                  : outrosMapasNoDia && outrosMapasNoDia.length > 0
+                  ? `Novo Mapa (Caminhão #${outrosMapasNoDia.length + 1} do Dia)`
+                  : 'Lançar Novo Mapa / Caminhão'}
               </h2>
               <p className="text-[11px] text-zinc-400 font-medium">
-                Entrada expressa para o caderno operacional
+                {outrosMapasNoDia && outrosMapasNoDia.length > 0 && !mapaParaEditar
+                  ? `Já temos ${outrosMapasNoDia.length} caminhão(ões) nesta data`
+                  : 'Entrada expressa para o caderno operacional'}
               </p>
             </div>
           </div>
@@ -251,6 +275,30 @@ export function FormularioMapaModal({
           {erroValidacao && (
             <div className="p-3 bg-rose-950/60 border border-rose-800 text-rose-300 text-xs rounded-xl font-medium">
               {erroValidacao}
+            </div>
+          )}
+
+          {/* AVISO DE MÚLTIPLOS CAMINHÕES NESTA MESMA DATA */}
+          {outrosMapasNoDia && outrosMapasNoDia.length > 0 && !mapaParaEditar && (
+            <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-2xl text-xs text-amber-200 space-y-1">
+              <div className="flex items-center gap-2 font-bold text-amber-300">
+                <Truck className="w-4 h-4 text-amber-400" />
+                <span>
+                  {outrosMapasNoDia.length === 1
+                    ? '1 caminhão já registrado nesta data:'
+                    : `${outrosMapasNoDia.length} caminhões já registrados nesta data:`}
+                </span>
+              </div>
+              <div className="text-[11px] text-zinc-300 space-y-0.5 pl-6">
+                {outrosMapasNoDia.map((m, idx) => (
+                  <div key={m.id}>
+                    • Caminhão #{idx + 1}: Mapa <strong className="text-white">{m.numeroMapa}</strong> ({m.motorista}) — {m.quantidadeViagens} viagens
+                  </div>
+                ))}
+              </div>
+              <p className="text-[10px] text-zinc-400 pl-6 pt-0.5">
+                Este novo mapa será somado como o <strong>Caminhão #{outrosMapasNoDia.length + 1}</strong> do dia.
+              </p>
             </div>
           )}
 
