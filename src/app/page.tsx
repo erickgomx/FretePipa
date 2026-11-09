@@ -7,7 +7,7 @@ import { MapaEntrega, formatarMoeda } from '@/types/domain';
 import { formatarDataISO } from '@/services/mapaService';
 import { MapaCardCaderno } from '@/components/MapaCardCaderno';
 import { FormularioMapaModal } from '@/components/FormularioMapaModal';
-import { ScannerPromaxModal } from '@/components/ScannerPromaxModal';
+import { ScannerPromaxModal, comprimirImagem } from '@/components/ScannerPromaxModal';
 import { RelatorioDiaModal } from '@/components/RelatorioDiaModal';
 import {
   Plus,
@@ -38,6 +38,10 @@ export default function CadernoPage() {
     dataIso: string;
     mapas: MapaEntrega[];
   } | null>(null);
+
+  const cameraInputRef = React.useRef<HTMLInputElement>(null);
+  const [fotosCapturadas, setFotosCapturadas] = useState<string[]>([]);
+  const [isCompactandoFoto, setIsCompactandoFoto] = useState<boolean>(false);
 
   const hojeIso = formatarDataISO(new Date());
 
@@ -156,8 +160,56 @@ export default function CadernoPage() {
     });
   };
 
+  // Abre a câmera imediatamente no clique do botão principal (zero cliques intermediários)
+  const handleIniciarScannerCamera = () => {
+    dispararVibracao(40);
+    if (cameraInputRef.current) {
+      cameraInputRef.current.click();
+    } else {
+      setModalOcrAberto(true);
+    }
+  };
+
+  // Processa a foto tirada na câmera nativa e abre o modal já com a Folha 1 carregada
+  const handleFotoCameraInicial = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    dispararVibracao(35);
+    setIsCompactandoFoto(true);
+
+    try {
+      const novasFotos: string[] = [];
+      for (let i = 0; i < files.length; i++) {
+        const comprimida = await comprimirImagem(files[i]);
+        novasFotos.push(comprimida);
+      }
+      setFotosCapturadas(novasFotos);
+      setModalOcrAberto(true);
+    } catch (err) {
+      console.error('Erro ao comprimir foto:', err);
+      setFotosCapturadas([]);
+      setModalOcrAberto(true);
+    } finally {
+      setIsCompactandoFoto(false);
+      if (cameraInputRef.current) {
+        cameraInputRef.current.value = '';
+      }
+    }
+  };
+
   return (
     <div className="space-y-4">
+      {/* INPUT NATIVO INVISÍVEL DISPARADO DIRETAMENTE PELO BOTÃO DA TELA INICIAL */}
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        multiple
+        onChange={handleFotoCameraInicial}
+        className="hidden"
+      />
       {/* PAINEL RESUMO RÁPIDO DO TOPO (TOTALIZADORES OUTDOOR) */}
       <section className="grid grid-cols-2 gap-2.5">
         {/* Card 1: Viagens de Hoje */}
@@ -217,16 +269,14 @@ export default function CadernoPage() {
 
         <button
           type="button"
-          onClick={() => {
-            dispararVibracao(40);
-            setModalOcrAberto(true);
-          }}
+          disabled={isCompactandoFoto}
+          onClick={handleIniciarScannerCamera}
           className="min-h-[58px] bg-gradient-to-r from-[#EAB308] to-[#CA8A04] hover:from-[#FACC15] hover:to-[#EAB308] active:from-[#CA8A04] active:to-[#A16207] text-black font-black text-sm rounded-2xl flex items-center justify-center gap-2.5 shadow-xl shadow-amber-950/50 transition active:scale-[0.98] border border-[#FACC15]"
         >
           <div className="bg-black/15 p-1.5 rounded-xl">
-            <Camera className="w-5 h-5 text-black stroke-[2.5]" />
+            <Camera className={`w-5 h-5 text-black stroke-[2.5] ${isCompactandoFoto ? 'animate-spin' : ''}`} />
           </div>
-          <span>ESCANEAR FOLHA PROMAX</span>
+          <span>{isCompactandoFoto ? 'ABRINDO CÂMERA...' : 'ESCANEAR FOLHA PROMAX'}</span>
         </button>
       </section>
 
@@ -351,8 +401,15 @@ export default function CadernoPage() {
       {/* MODAL DE LEITURA INTELIGENTE OCR PROMAX */}
       {modalOcrAberto && (
         <ScannerPromaxModal
-          aoFechar={() => setModalOcrAberto(false)}
-          aoMapaCriado={() => setModalOcrAberto(false)}
+          fotosIniciais={fotosCapturadas}
+          aoFechar={() => {
+            setModalOcrAberto(false);
+            setFotosCapturadas([]);
+          }}
+          aoMapaCriado={() => {
+            setModalOcrAberto(false);
+            setFotosCapturadas([]);
+          }}
         />
       )}
 

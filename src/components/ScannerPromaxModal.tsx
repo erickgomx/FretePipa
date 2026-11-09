@@ -1,7 +1,7 @@
 /* eslint-disable @next/next/no-img-element */
 'use client';
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Camera,
@@ -26,6 +26,7 @@ import { db } from '@/db/localDb';
 interface ScannerPromaxModalProps {
   aoFechar: () => void;
   aoMapaCriado: (mapa: MapaEntrega) => void;
+  fotosIniciais?: string[];
 }
 
 interface ItemEntregaProcessado {
@@ -39,11 +40,64 @@ interface ItemEntregaProcessado {
   selecionado: boolean;
 }
 
-export function ScannerPromaxModal({ aoFechar, aoMapaCriado }: ScannerPromaxModalProps) {
-  const [fotosBase64, setFotosBase64] = useState<string[]>([]);
+/**
+ * Comprime uma imagem via HTML5 Canvas (máx 1600px, JPEG qualidade 0.8)
+ */
+export const comprimirImagem = (file: File): Promise<string> => {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.readAsDataURL(file);
+    reader.onload = event => {
+      const img = new Image();
+      img.src = event.target?.result as string;
+      img.onload = () => {
+        const maxDim = 1600;
+        let largura = img.width;
+        let altura = img.height;
+
+        if (largura > maxDim || altura > maxDim) {
+          if (largura > altura) {
+            altura = Math.round((altura * maxDim) / largura);
+            largura = maxDim;
+          } else {
+            largura = Math.round((largura * maxDim) / altura);
+            altura = maxDim;
+          }
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = largura;
+        canvas.height = altura;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(img.src);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, largura, altura);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+        resolve(dataUrl);
+      };
+      img.onerror = err => reject(err);
+    };
+    reader.onerror = err => reject(err);
+  });
+};
+
+export function ScannerPromaxModal({
+  aoFechar,
+  aoMapaCriado,
+  fotosIniciais,
+}: ScannerPromaxModalProps) {
+  const [fotosBase64, setFotosBase64] = useState<string[]>(fotosIniciais || []);
   const [isProcessando, setIsProcessando] = useState<boolean>(false);
   const [etapa, setEtapa] = useState<'captura' | 'revisao'>('captura');
   const [erro, setErro] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (fotosIniciais && fotosIniciais.length > 0) {
+      setFotosBase64(fotosIniciais);
+    }
+  }, [fotosIniciais]);
 
   // Dados pós-OCR para revisão do operador
   const [numeroMapa, setNumeroMapa] = useState<string>('');
@@ -72,49 +126,6 @@ export function ScannerPromaxModal({ aoFechar, aoMapaCriado }: ScannerPromaxModa
     if (typeof window !== 'undefined' && navigator.vibrate) {
       navigator.vibrate(duracao);
     }
-  };
-
-  /**
-   * Comprime uma imagem via HTML5 Canvas (máx 1600px, JPEG qualidade 0.8)
-   */
-  const comprimirImagem = (file: File): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.readAsDataURL(file);
-      reader.onload = event => {
-        const img = new Image();
-        img.src = event.target?.result as string;
-        img.onload = () => {
-          const maxDim = 1600;
-          let largura = img.width;
-          let altura = img.height;
-
-          if (largura > maxDim || altura > maxDim) {
-            if (largura > altura) {
-              altura = Math.round((altura * maxDim) / largura);
-              largura = maxDim;
-            } else {
-              largura = Math.round((largura * maxDim) / altura);
-              altura = maxDim;
-            }
-          }
-
-          const canvas = document.createElement('canvas');
-          canvas.width = largura;
-          canvas.height = altura;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            resolve(img.src);
-            return;
-          }
-          ctx.drawImage(img, 0, 0, largura, altura);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
-          resolve(dataUrl);
-        };
-        img.onerror = err => reject(err);
-      };
-      reader.onerror = err => reject(err);
-    });
   };
 
   /**
