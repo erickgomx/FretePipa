@@ -26,6 +26,40 @@ export interface BackupCompletoFretePipa {
   configuracoes: ConfiguracaoItem[];
 }
 
+export interface ProgressoSincronizacao {
+  ativo: boolean;
+  etapa: 'ocioso' | 'conectando' | 'enviando' | 'processando' | 'concluido' | 'erro';
+  porcentagem: number;
+  mensagem: string;
+}
+
+type OuvinteProgresso = (progresso: ProgressoSincronizacao) => void;
+const ouvintes: Set<OuvinteProgresso> = new Set();
+
+let estadoProgressoAtual: ProgressoSincronizacao = {
+  ativo: false,
+  etapa: 'ocioso',
+  porcentagem: 0,
+  mensagem: '',
+};
+
+export function obterProgressoAtual(): ProgressoSincronizacao {
+  return estadoProgressoAtual;
+}
+
+export function assinarProgressoSincronizacao(ouvinte: OuvinteProgresso): () => void {
+  ouvintes.add(ouvinte);
+  ouvinte(estadoProgressoAtual);
+  return () => {
+    ouvintes.delete(ouvinte);
+  };
+}
+
+function notificarProgresso(novo: Partial<ProgressoSincronizacao>) {
+  estadoProgressoAtual = { ...estadoProgressoAtual, ...novo };
+  ouvintes.forEach(fn => fn(estadoProgressoAtual));
+}
+
 let syncTimeoutId: NodeJS.Timeout | null = null;
 
 /**
@@ -47,6 +81,7 @@ export function agendarSincronizacaoSilenciosa(delayMs: number = 3000): void {
 
 /**
  * Envia todas as alterações locais pendentes para a nuvem Neon Postgres.
+ * Timeout estendido para 45s com emissão de barra de progresso em tempo real.
  */
 export async function sincronizarComNuvem(): Promise<ResultadoSincronizacao> {
   if (typeof window !== 'undefined' && !navigator.onLine) {
@@ -56,25 +91,64 @@ export async function sincronizarComNuvem(): Promise<ResultadoSincronizacao> {
     };
   }
 
+  notificarProgresso({
+    ativo: true,
+    etapa: 'conectando',
+    porcentagem: 15,
+    mensagem: 'Verificando conexão com Neon Postgres...',
+  });
+
+  let timerProgresso: NodeJS.Timeout | null = null;
+
   try {
     // 1. Coleta registros pendentes de envio
     const quinzenasPendentes = await db.quinzenas.filter(q => !q.sincronizado).toArray();
     const mapasPendentes = await db.mapas.filter(m => !m.sincronizado).toArray();
     const clientesPendentes = await db.catalogoClientes.filter(c => !c.sincronizado).toArray();
 
-    if (quinzenasPendentes.length === 0 && mapasPendentes.length === 0 && clientesPendentes.length === 0) {
+    const totalItens = quinzenasPendentes.length + mapasPendentes.length + clientesPendentes.length;
+
+    if (totalItens === 0) {
+      notificarProgresso({
+        ativo: true,
+        etapa: 'concluido',
+        porcentagem: 100,
+        mensagem: 'Tudo atualizado! Nenhum registro pendente.',
+      });
+      setTimeout(() => {
+        notificarProgresso({ ativo: false, etapa: 'ocioso', porcentagem: 0, mensagem: '' });
+      }, 1500);
+
       return {
         sucesso: true,
         mensagem: 'Tudo atualizado! Nenhum registro pendente de envio.',
       };
     }
 
+    notificarProgresso({
+      etapa: 'enviando',
+      porcentagem: 35,
+      mensagem: `Enviando ${totalItens} item(s) pendente(s)...`,
+    });
+
     // 2. Busca PIN de segurança configurado
     const pinCfg = await db.configuracoes.get('appPin');
     const pin = pinCfg?.valor as string | undefined;
 
+    // Timeout expandido para 45 segundos para lidar com cold starts e rede oscilante
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 8000);
+    const timeout = setTimeout(() => controller.abort(), 45000);
+
+    // Incremento gradual visual da barra enquanto aguarda o servidor Neon
+    timerProgresso = setInterval(() => {
+      if (estadoProgressoAtual.porcentagem < 85) {
+        notificarProgresso({
+          etapa: 'processando',
+          porcentagem: Math.min(85, estadoProgressoAtual.porcentagem + 10),
+          mensagem: 'Gravando alterações na nuvem Neon...',
+        });
+      }
+    }, 1500);
 
     const res = await fetch('/api/sync', {
       method: 'POST',
@@ -91,6 +165,13 @@ export async function sincronizarComNuvem(): Promise<ResultadoSincronizacao> {
     });
 
     clearTimeout(timeout);
+    if (timerProgresso) clearInterval(timerProgresso);
+
+    notificarProgresso({
+      etapa: 'processando',
+      porcentagem: 90,
+      mensagem: 'Confirmando gravação local...',
+    });
 
     const data = await res.json();
     if (!res.ok) {
@@ -99,6 +180,15 @@ export async function sincronizarComNuvem(): Promise<ResultadoSincronizacao> {
 
     // Se a nuvem não tiver banco configurado, informa amigavelmente
     if (!data.configurado) {
+      notificarProgresso({
+        etapa: 'concluido',
+        porcentagem: 100,
+        mensagem: 'Dados salvos localmente.',
+      });
+      setTimeout(() => {
+        notificarProgresso({ ativo: false, etapa: 'ocioso', porcentagem: 0, mensagem: '' });
+      }, 1500);
+
       return {
         sucesso: true,
         mensagem: data.mensagem || 'Dados salvos localmente.',
@@ -118,6 +208,15 @@ export async function sincronizarComNuvem(): Promise<ResultadoSincronizacao> {
       }
     });
 
+    notificarProgresso({
+      etapa: 'concluido',
+      porcentagem: 100,
+      mensagem: `Sincronizado com sucesso! (${totalItens} itens)`,
+    });
+    setTimeout(() => {
+      notificarProgresso({ ativo: false, etapa: 'ocioso', porcentagem: 0, mensagem: '' });
+    }, 2000);
+
     return {
       sucesso: true,
       mensagem: `Sincronizado com sucesso! (${mapasPendentes.length} mapas, ${clientesPendentes.length} clientes)`,
@@ -128,18 +227,33 @@ export async function sincronizarComNuvem(): Promise<ResultadoSincronizacao> {
       },
     };
   } catch (err: any) {
+    if (timerProgresso) clearInterval(timerProgresso);
     console.warn('[SyncEngine] Erro de sincronização:', err);
+
+    const msgErro =
+      err.name === 'AbortError'
+        ? 'Conexão lenta (timeout de 45s). Seus dados continuam seguros no celular.'
+        : err.message || 'Falha temporária de rede.';
+
+    notificarProgresso({
+      etapa: 'erro',
+      porcentagem: 100,
+      mensagem: msgErro,
+    });
+    setTimeout(() => {
+      notificarProgresso({ ativo: false, etapa: 'ocioso', porcentagem: 0, mensagem: '' });
+    }, 4000);
+
     return {
       sucesso: false,
-      mensagem: err.name === 'AbortError'
-        ? 'Conexão lenta (timeout de 8s). Os dados permanecem seguros no celular.'
-        : err.message || 'Falha temporária de rede.',
+      mensagem: msgErro,
     };
   }
 }
 
 /**
  * Restaura todos os dados da nuvem Neon Postgres para o aparelho local.
+ * Timeout estendido para 45s com emissão de barra de progresso.
  */
 export async function restaurarDadosDaNuvem(): Promise<ResultadoSincronizacao> {
   if (typeof window !== 'undefined' && !navigator.onLine) {
@@ -149,12 +263,19 @@ export async function restaurarDadosDaNuvem(): Promise<ResultadoSincronizacao> {
     };
   }
 
+  notificarProgresso({
+    ativo: true,
+    etapa: 'conectando',
+    porcentagem: 20,
+    mensagem: 'Buscando backup na nuvem Neon...',
+  });
+
   try {
     const pinCfg = await db.configuracoes.get('appPin');
     const pin = pinCfg?.valor as string | undefined;
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10000);
+    const timeout = setTimeout(() => controller.abort(), 45000);
 
     const res = await fetch('/api/sync', {
       method: 'GET',
@@ -165,6 +286,12 @@ export async function restaurarDadosDaNuvem(): Promise<ResultadoSincronizacao> {
     });
 
     clearTimeout(timeout);
+
+    notificarProgresso({
+      etapa: 'processando',
+      porcentagem: 65,
+      mensagem: 'Baixando e mesclando dados...',
+    });
 
     const data = await res.json();
     if (!res.ok || !data.sucesso) {
@@ -197,6 +324,15 @@ export async function restaurarDadosDaNuvem(): Promise<ResultadoSincronizacao> {
       }
     });
 
+    notificarProgresso({
+      etapa: 'concluido',
+      porcentagem: 100,
+      mensagem: 'Dados restaurados com sucesso!',
+    });
+    setTimeout(() => {
+      notificarProgresso({ ativo: false, etapa: 'ocioso', porcentagem: 0, mensagem: '' });
+    }, 2000);
+
     return {
       sucesso: true,
       mensagem: `Restauração concluída! (${mapas?.length || 0} mapas, ${clientes?.length || 0} clientes)`,
@@ -208,9 +344,23 @@ export async function restaurarDadosDaNuvem(): Promise<ResultadoSincronizacao> {
     };
   } catch (err: any) {
     console.error('[SyncEngine] Falha ao restaurar:', err);
+    const msgErro =
+      err.name === 'AbortError'
+        ? 'Conexão lenta (timeout de 45s). Tente novamente.'
+        : err.message || 'Falha ao conectar à nuvem para restaurar.';
+
+    notificarProgresso({
+      etapa: 'erro',
+      porcentagem: 100,
+      mensagem: msgErro,
+    });
+    setTimeout(() => {
+      notificarProgresso({ ativo: false, etapa: 'ocioso', porcentagem: 0, mensagem: '' });
+    }, 3500);
+
     return {
       sucesso: false,
-      mensagem: err.message || 'Falha ao conectar à nuvem para restaurar.',
+      mensagem: msgErro,
     };
   }
 }
