@@ -5,6 +5,7 @@ import {
   calcularTotalCentavos,
   TARIFA_PADRAO_CENTAVOS,
   TipoCarga,
+  StatusQuinzena,
   ClienteMapa,
 } from '@/types/domain';
 import { db } from '@/db/localDb';
@@ -37,6 +38,196 @@ export function formatarDataISO(data: Date = new Date()): string {
  */
 function obterUltimoDiaMes(ano: number, mesZeroIndex: number): number {
   return new Date(ano, mesZeroIndex + 1, 0).getDate();
+}
+
+/**
+ * Gera um título legível no padrão do FretePipa baseado nas datas de início e fim.
+ * Ex: "2026-10-27" e "2026-11-10" -> "Quinzena 27/10 a 10/11/2026 (Nov)"
+ */
+export function gerarTituloQuinzena(dataInicio: string, dataFim: string): string {
+  const pI = dataInicio.split('-');
+  const pF = dataFim.split('-');
+  if (pI.length !== 3 || pF.length !== 3) {
+    return `Quinzena ${dataInicio} a ${dataFim}`;
+  }
+  const meses = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+  const mesFimIndex = parseInt(pF[1], 10) - 1;
+  const mesFimNome = meses[mesFimIndex] || pF[1];
+  return `Quinzena ${pI[2]}/${pI[1]} a ${pF[2]}/${pF[1]}/${pF[0]} (${mesFimNome})`;
+}
+
+/**
+ * Atualiza as datas de início e fim (e opcionalmente título e status) de uma quinzena.
+ * Automaticamente re-associa todos os mapas ativos cuja data de operação esteja dentro do novo período
+ * e recalcula instantaneamente os totais de viagens e valores financeiros.
+ */
+export async function atualizarPeriodoQuinzena(
+  quinzenaId: string,
+  novosDados: {
+    dataInicio: string;
+    dataFim: string;
+    titulo?: string;
+    status?: StatusQuinzena;
+  }
+): Promise<Quinzena> {
+  const { dataInicio, dataFim } = novosDados;
+  if (!dataInicio || !dataFim) {
+    throw new Error('As datas de início e fim são obrigatórias.');
+  }
+  if (dataInicio > dataFim) {
+    throw new Error('A data de início não pode ser posterior à data de término.');
+  }
+
+  const quinzenaAtualizada = await db.transaction('rw', [db.quinzenas, db.mapas], async () => {
+    const quinzena = await db.quinzenas.get(quinzenaId);
+    if (!quinzena) throw new Error('Quinzena não encontrada no banco local.');
+
+    const titulo = novosDados.titulo?.trim() || gerarTituloQuinzena(dataInicio, dataFim);
+    const status = novosDados.status || quinzena.status;
+
+    // 1. Atualiza as datas da quinzena
+    await db.quinzenas.update(quinzenaId, {
+      dataInicio,
+      dataFim,
+      titulo,
+      status,
+      sincronizado: false,
+      atualizadoEm: Date.now(),
+    });
+
+    // 2. Re-associa os mapas ativos:
+    // Se o mapa estiver no intervalo de datas [dataInicio, dataFim], vincula a esta quinzena
+    const todosMapasAtivos = await db.mapas.filter(m => !m.deletado).toArray();
+    for (const m of todosMapasAtivos) {
+      if (m.dataOperacao >= dataInicio && m.dataOperacao <= dataFim) {
+        if (m.quinzenaId !== quinzenaId) {
+          await db.mapas.update(m.id, {
+            quinzenaId,
+            sincronizado: false,
+            atualizadoEm: Date.now(),
+          });
+        }
+      }
+    }
+
+    // 3. Recalcula os totais desta quinzena
+    await recalcularTotaisQuinzenaInterno(quinzenaId);
+
+    const resultado = await db.quinzenas.get(quinzenaId);
+    return resultado!;
+  });
+
+  agendarSincronizacaoSilenciosa();
+  return quinzenaAtualizada;
+}
+
+/**
+ * Criação manual de uma nova Quinzena customizada com intervalo de datas escolhido pelo usuário.
+ */
+export async function criarQuinzenaCustomizada(dados: {
+  dataInicio: string;
+  dataFim: string;
+  titulo?: string;
+  status?: StatusQuinzena;
+}): Promise<Quinzena> {
+  const { dataInicio, dataFim } = dados;
+  if (!dataInicio || !dataFim) {
+    throw new Error('As datas de início e fim são obrigatórias.');
+  }
+  if (dataInicio > dataFim) {
+    throw new Error('A data de início não pode ser posterior à data de término.');
+  }
+
+  const titulo = dados.titulo?.trim() || gerarTituloQuinzena(dataInicio, dataFim);
+  const novaQuinzena: Quinzena = {
+    id: gerarUUID(),
+    titulo,
+    dataInicio,
+    dataFim,
+    status: dados.status || 'aberta',
+    totalViagens: 0,
+    valorTotalCentavos: 0,
+    sincronizado: false,
+    atualizadoEm: Date.now(),
+  };
+
+  await db.transaction('rw', [db.quinzenas, db.mapas], async () => {
+    await db.quinzenas.add(novaQuinzena);
+
+    // Re-associa mapas ativos que caem nesse intervalo
+    const todosMapas = await db.mapas.filter(m => !m.deletado).toArray();
+    for (const m of todosMapas) {
+      if (m.dataOperacao >= dataInicio && m.dataOperacao <= dataFim) {
+        await db.mapas.update(m.id, {
+          quinzenaId: novaQuinzena.id,
+          sincronizado: false,
+          atualizadoEm: Date.now(),
+        });
+      }
+    }
+
+    await recalcularTotaisQuinzenaInterno(novaQuinzena.id);
+  });
+
+  agendarSincronizacaoSilenciosa();
+  return (await db.quinzenas.get(novaQuinzena.id)) || novaQuinzena;
+}
+
+/**
+ * Garante que a quinzena atual em operação comece exatamente em 27/10/2026.
+ */
+export async function garantirQuinzenaAtualIniciaEm27Out(): Promise<void> {
+  try {
+    const hojeIso = formatarDataISO(new Date());
+    const DATA_INICIO_ALVO = '2026-10-27';
+
+    // 1. Procura quinzena que já inicie em 2026-10-27
+    const jaExiste27 = await db.quinzenas
+      .filter(q => q.dataInicio === DATA_INICIO_ALVO)
+      .first();
+
+    if (jaExiste27) {
+      // Se ela existir, assegura o vínculo dos mapas atuais dentro do período
+      const mapasDoIntervalo = await db.mapas
+        .filter(m => !m.deletado && m.dataOperacao >= jaExiste27.dataInicio && m.dataOperacao <= jaExiste27.dataFim)
+        .toArray();
+      let houveMudanca = false;
+      for (const m of mapasDoIntervalo) {
+        if (m.quinzenaId !== jaExiste27.id) {
+          await db.mapas.update(m.id, { quinzenaId: jaExiste27.id, atualizadoEm: Date.now() });
+          houveMudanca = true;
+        }
+      }
+      if (houveMudanca) {
+        await recalcularTotaisQuinzena(jaExiste27.id);
+      }
+      return;
+    }
+
+    // 2. Se não existe com 27/10, busca a quinzena aberta atual
+    const quinzenaAberta = await db.quinzenas
+      .filter(q => q.status === 'aberta' && hojeIso >= q.dataInicio && hojeIso <= q.dataFim)
+      .first();
+
+    if (quinzenaAberta) {
+      await atualizarPeriodoQuinzena(quinzenaAberta.id, {
+        dataInicio: DATA_INICIO_ALVO,
+        dataFim: quinzenaAberta.dataFim < '2026-11-10' ? '2026-11-10' : quinzenaAberta.dataFim,
+        titulo: `Quinzena (27/10 a ${quinzenaAberta.dataFim.split('-')[2]}/${quinzenaAberta.dataFim.split('-')[1]})`,
+      });
+      return;
+    }
+
+    // 3. Se não houver nenhuma quinzena, cria a atual com 27/10 a 10/11
+    await criarQuinzenaCustomizada({
+      dataInicio: DATA_INICIO_ALVO,
+      dataFim: '2026-11-10',
+      titulo: 'Quinzena 27/10 a 10/11/2026',
+      status: 'aberta',
+    });
+  } catch (err) {
+    console.warn('[Quinzena] Falha não crítica na garantia da quinzena 27/10:', err);
+  }
 }
 
 /**

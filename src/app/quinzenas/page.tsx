@@ -6,6 +6,7 @@ import { db } from '@/db/localDb';
 import { Quinzena, MapaEntrega, StatusQuinzena, formatarMoeda } from '@/types/domain';
 import { TabelaEspelhoFadel } from '@/components/TabelaEspelhoFadel';
 import { AuditoriaConferenciaModal } from '@/components/AuditoriaConferenciaModal';
+import { ModalEditarQuinzena } from '@/components/ModalEditarQuinzena';
 import {
   gerarTextoFechamentoQuinzena,
   copiarParaAreaDeTransferencia,
@@ -13,6 +14,7 @@ import {
 } from '@/services/whatsappExporter';
 import {
   CalendarRange,
+  Calendar,
   Share2,
   ShieldCheck,
   CheckCircle2,
@@ -21,11 +23,14 @@ import {
   Copy,
   Check,
   Plus,
+  Edit3,
 } from 'lucide-react';
 
 export default function QuinzenasPage() {
   const [quinzenaSelecionadaId, setQuinzenaSelecionadaId] = useState<string | null>(null);
   const [modalAuditoriaAberto, setModalAuditoriaAberto] = useState<boolean>(false);
+  const [modalEditarQuinzenaAberto, setModalEditarQuinzenaAberto] = useState<boolean>(false);
+  const [isCriandoNovaQuinzena, setIsCriandoNovaQuinzena] = useState<boolean>(false);
   const [mapaParaAuditar, setMapaParaAuditar] = useState<MapaEntrega | null>(null);
   const [copiadoTexto, setCopiadoTexto] = useState<boolean>(false);
 
@@ -99,8 +104,8 @@ export default function QuinzenasPage() {
 
   return (
     <div className="space-y-4">
-      {/* SELETOR DE QUINZENAS */}
-      <section className="bg-[#18181B] border border-[#27272A] p-3.5 rounded-2xl">
+      {/* SELETOR DE QUINZENAS E GESTÃO DE DATAS */}
+      <section className="bg-[#18181B] border border-[#27272A] p-3.5 rounded-2xl shadow-md">
         <div className="flex items-center justify-between mb-2">
           <label className="text-xs font-bold text-zinc-400 uppercase tracking-wide flex items-center gap-1.5">
             <CalendarRange className="w-4 h-4 text-emerald-400" />
@@ -142,6 +147,47 @@ export default function QuinzenasPage() {
           </select>
         ) : (
           <p className="text-xs text-zinc-500 italic">Nenhuma quinzena criada ainda</p>
+        )}
+
+        {/* BOTÕES DE AÇÃO DO PERÍODO: EDITAR DATAS E NOVA QUINZENA */}
+        <div className="flex items-center gap-2 mt-2.5">
+          {quinzenaAtiva && (
+            <button
+              type="button"
+              onClick={() => {
+                dispararVibracao(30);
+                setIsCriandoNovaQuinzena(false);
+                setModalEditarQuinzenaAberto(true);
+              }}
+              className="flex-1 min-h-[44px] bg-[#222228] hover:bg-[#2c2c33] active:bg-[#34343d] border border-zinc-700/80 rounded-xl text-xs font-bold text-amber-300 flex items-center justify-center gap-1.5 transition active:scale-95 shadow-sm"
+            >
+              <Calendar className="w-4 h-4 text-amber-400" />
+              <span>Editar Datas / Período</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              dispararVibracao(30);
+              setIsCriandoNovaQuinzena(true);
+              setModalEditarQuinzenaAberto(true);
+            }}
+            className="px-3.5 min-h-[44px] bg-emerald-600/20 hover:bg-emerald-600/30 active:bg-emerald-600/40 border border-emerald-500/40 rounded-xl text-xs font-bold text-emerald-300 flex items-center justify-center gap-1.5 transition active:scale-95"
+          >
+            <Plus className="w-4 h-4 text-emerald-400" />
+            <span>Nova Quinzena</span>
+          </button>
+        </div>
+
+        {/* INFORMAÇÃO DETALHADA DO INTERVALO ATIVO */}
+        {quinzenaAtiva && (
+          <div className="flex items-center justify-between text-[11px] text-zinc-400 mt-2.5 pt-2 border-t border-zinc-800/80 px-1">
+            <span>Intervalo operacional:</span>
+            <span className="font-mono text-white font-bold">
+              {quinzenaAtiva.dataInicio.split('-').reverse().join('/')} até {quinzenaAtiva.dataFim.split('-').reverse().join('/')}
+            </span>
+          </div>
         )}
 
         {/* CONTROLE DE STATUS DA QUINZENA */}
@@ -249,6 +295,18 @@ export default function QuinzenasPage() {
           onSelecionarMapa={mapa => {
             setMapaParaAuditar(mapa);
             setModalAuditoriaAberto(true);
+          }}
+        />
+      )}
+
+      {/* MODAL DE EDIÇÃO OU CRIAÇÃO DE QUINZENA */}
+      {modalEditarQuinzenaAberto && (
+        <ModalEditarQuinzena
+          quinzenaParaEditar={isCriandoNovaQuinzena ? null : quinzenaAtiva}
+          aoFechar={() => setModalEditarQuinzenaAberto(false)}
+          aoSalvarSucesso={qSalva => {
+            setQuinzenaSelecionadaId(qSalva.id);
+            setModalEditarQuinzenaAberto(false);
           }}
         />
       )}

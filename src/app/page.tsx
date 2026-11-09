@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
+import Link from 'next/link';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '@/db/localDb';
 import { MapaEntrega, formatarMoeda } from '@/types/domain';
@@ -111,15 +112,25 @@ export default function CadernoPage() {
       const valorHojeCentavos = mapasHoje.reduce((acc, m) => acc + m.valorTotalCentavos, 0);
       const caminhoesHoje = mapasHoje.length;
 
-      const quinzenaAberta = await db.quinzenas
-        .filter(q => q.status === 'aberta' && hojeIso >= q.dataInicio && hojeIso <= q.dataFim)
-        .first();
+      const todasAbertas = await db.quinzenas
+        .filter(q => q.status === 'aberta')
+        .toArray();
+
+      const quinzenaAberta = todasAbertas.find(q => hojeIso >= q.dataInicio && hojeIso <= q.dataFim)
+        || todasAbertas.sort((a, b) => b.dataInicio.localeCompare(a.dataInicio))[0];
 
       let totalQuinzenaViagens = 0;
       let totalQuinzenaCentavos = 0;
       const tituloQuinzena = quinzenaAberta?.titulo || 'Quinzena Atual';
+      let periodoLegivel = '27/10 a 10/11';
 
       if (quinzenaAberta) {
+        const pI = quinzenaAberta.dataInicio.split('-');
+        const pF = quinzenaAberta.dataFim.split('-');
+        if (pI.length === 3 && pF.length === 3) {
+          periodoLegivel = `${pI[2]}/${pI[1]} a ${pF[2]}/${pF[1]}`;
+        }
+
         const mapasDaQuinzena = todosMapasAtivos.filter(
           m => m.quinzenaId === quinzenaAberta.id || (m.dataOperacao >= quinzenaAberta.dataInicio && m.dataOperacao <= quinzenaAberta.dataFim)
         );
@@ -137,6 +148,7 @@ export default function CadernoPage() {
         totalQuinzenaViagens,
         totalQuinzenaCentavos,
         tituloQuinzena,
+        periodoLegivel,
       };
     } catch {
       return {
@@ -146,6 +158,7 @@ export default function CadernoPage() {
         totalQuinzenaViagens: 0,
         totalQuinzenaCentavos: 0,
         tituloQuinzena: 'Quinzena Atual',
+        periodoLegivel: '27/10 a 10/11',
       };
     }
   }, [hojeIso]);
@@ -252,11 +265,20 @@ export default function CadernoPage() {
           </div>
         </div>
 
-        {/* Card 2: Acumulado da Quinzena Atual */}
-        <div className="bg-[#18181B] border border-amber-900/40 p-3.5 rounded-2xl flex flex-col justify-between shadow-md bg-gradient-to-br from-[#18181B] to-amber-950/20">
-          <div className="flex items-center gap-1.5 text-amber-300 text-xs font-bold uppercase tracking-wider mb-1 truncate">
-            <TrendingUp className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <span className="truncate">Quinzena Aberta</span>
+        {/* Card 2: Acumulado da Quinzena Atual com Atalho para Ajuste */}
+        <Link
+          href="/quinzenas"
+          className="bg-[#18181B] border border-amber-900/40 p-3.5 rounded-2xl flex flex-col justify-between shadow-md bg-gradient-to-br from-[#18181B] to-amber-950/20 active:opacity-90 transition block"
+          title="Ver e ajustar período da Quinzena"
+        >
+          <div className="flex items-center justify-between text-amber-300 text-xs font-bold uppercase tracking-wider mb-1">
+            <div className="flex items-center gap-1.5 truncate">
+              <TrendingUp className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span className="truncate">Quinzena ({metricas?.periodoLegivel || '27/10 a 10/11'})</span>
+            </div>
+            <span className="text-[10px] text-amber-400/80 underline font-normal shrink-0">
+              Ajustar
+            </span>
           </div>
           <div>
             <div className="text-2xl font-black text-amber-400 font-mono leading-tight">
@@ -267,7 +289,7 @@ export default function CadernoPage() {
               {formatarMoeda(metricas?.totalQuinzenaCentavos || 0)}
             </div>
           </div>
-        </div>
+        </Link>
       </section>
 
       {/* BOTÕES DE AÇÃO: NOVO MAPA & ESCANEAR FOLHA OCR COM CORES DA MARCA */}
