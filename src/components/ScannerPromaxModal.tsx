@@ -17,6 +17,9 @@ import {
   Package,
   Layers,
   ArrowRight,
+  Ban,
+  Trash2,
+  UserPlus,
 } from 'lucide-react';
 import { analisarPertenceAPipa, ResultadoFiltroPipa } from '@/services/filtroPipaService';
 import { criarMapa, formatarDataISO, obterTarifaPadrao, obterUltimoMotorista } from '@/services/mapaService';
@@ -107,6 +110,10 @@ export function ScannerPromaxModal({
   const [quantidadeViagens, setQuantidadeViagens] = useState<number>(4);
   const [tarifaUnitarioCentavos, setTarifaUnitarioCentavos] = useState<number>(TARIFA_PADRAO_CENTAVOS);
   const [itensEntregas, setItensEntregas] = useState<ItemEntregaProcessado[]>([]);
+  const [novoCodigoManual, setNovoCodigoManual] = useState<string>('');
+  const [novoNomeManual, setNovoNomeManual] = useState<string>('');
+  const [novoTemRetornavel, setNovoTemRetornavel] = useState<boolean>(true);
+  const [sucessoAviso, setSucessoAviso] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -281,15 +288,180 @@ export function ScannerPromaxModal({
   };
 
   /**
-   * Alterna inclusão manual de um cliente
+   * Busca automática do nome ao digitar o código no preenchimento manual
    */
-  const handleToggleCliente = (idx: number) => {
-    dispararVibracao(20);
+  const handleMudarNovoCodigo = async (codigo: string) => {
+    setNovoCodigoManual(codigo);
+    const limpo = codigo.trim();
+    if (limpo.length >= 3) {
+      try {
+        const clienteExistente = await db.catalogoClientes.get(limpo);
+        if (clienteExistente && clienteExistente.nome) {
+          setNovoNomeManual(clienteExistente.nome);
+        }
+      } catch {}
+    }
+  };
+
+  /**
+   * Adiciona ou corrige manualmente um cliente na folha
+   */
+  const handleAdicionarClienteManual = async () => {
+    const codLimpo = novoCodigoManual.trim();
+    if (!codLimpo) {
+      setErro('Informe o código do cliente.');
+      return;
+    }
+
+    dispararVibracao(40);
+    setErro(null);
+
+    const nomeFinal = novoNomeManual.trim() || `Cliente ${codLimpo}`;
+    const indexExistente = itensEntregas.findIndex(e => e.codigoCliente === codLimpo);
+
+    let novaLista: ItemEntregaProcessado[];
+    if (indexExistente >= 0) {
+      novaLista = [...itensEntregas];
+      novaLista[indexExistente] = {
+        ...novaLista[indexExistente],
+        nomeCliente: nomeFinal,
+        temRetornavel: novoTemRetornavel,
+        selecionado: true,
+        filtroPipa: {
+          pertenceAPipa: true,
+          motivo: 'Incluído / corrigido manualmente pelo usuário',
+          termoDetectado: 'MANUAL',
+          segregadoParaRevisao: false,
+        },
+      };
+    } else {
+      const novoItem: ItemEntregaProcessado = {
+        codigoCliente: codLimpo,
+        nomeCliente: nomeFinal,
+        endereco: 'Praia da Pipa',
+        bairro: 'PIPA',
+        temRetornavel: novoTemRetornavel,
+        filtroPipa: {
+          pertenceAPipa: true,
+          motivo: 'Incluído manualmente pelo usuário',
+          termoDetectado: 'MANUAL',
+          segregadoParaRevisao: false,
+        },
+        selecionado: true,
+      };
+      novaLista = [novoItem, ...itensEntregas];
+    }
+
+    setItensEntregas(novaLista);
+
+    // Salva ou atualiza no catálogo como cliente confirmado em Pipa
+    try {
+      const cliExistente = await db.catalogoClientes.get(codLimpo);
+      await db.catalogoClientes.put({
+        codigo: codLimpo,
+        nome: nomeFinal,
+        endereco: cliExistente?.endereco || 'Praia da Pipa',
+        bairro: cliExistente?.bairro || 'PIPA',
+        pertenceAPipa: true,
+        motivoBanimento: undefined,
+        frequenciaUso: (cliExistente?.frequenciaUso || 0) + 1,
+        sincronizado: false,
+        deletado: false,
+        atualizadoEm: Date.now(),
+      });
+    } catch (err) {
+      console.warn('Erro ao atualizar cliente manual no catálogo:', err);
+    }
+
+    // Recalcula tipo de carga se houver combinação de retornáveis e descartáveis
+    const temRetornaveis = novaLista.some(e => e.selecionado && e.temRetornavel);
+    const temDescartaveis = novaLista.some(e => e.selecionado && !e.temRetornavel);
+    if (temRetornaveis && temDescartaveis) {
+      setTipoCarga('mista');
+    } else if (temRetornaveis) {
+      setTipoCarga('retornavel');
+    } else {
+      setTipoCarga('descartavel');
+    }
+
+    setNovoCodigoManual('');
+    setNovoNomeManual('');
+    setSucessoAviso(`Cliente ${codLimpo} (${nomeFinal}) incluído na folha!`);
+    setTimeout(() => setSucessoAviso(null), 3000);
+  };
+
+  /**
+   * Remove um item da lista caso tenha sido erro de OCR
+   */
+  const handleRemoverItemEntrega = (idx: number, e: React.MouseEvent) => {
+    e.stopPropagation();
+    dispararVibracao(30);
+    setItensEntregas(prev => prev.filter((_, i) => i !== idx));
+  };
+
+  /**
+   * Alterna inclusão de um cliente:
+   * REGRA CRÍTICA: Os clientes que forem desmarcados/marcados como fora são AUTOMATICAMENTE BANIDOS no catálogo.
+   */
+  const handleToggleCliente = async (idx: number) => {
+    dispararVibracao(25);
+    const item = itensEntregas[idx];
+    const novoStatusSelecionado = !item.selecionado;
+
     setItensEntregas(prev => {
       const novos = [...prev];
-      novos[idx] = { ...novos[idx], selecionado: !novos[idx].selecionado };
+      novos[idx] = {
+        ...novos[idx],
+        selecionado: novoStatusSelecionado,
+        filtroPipa: {
+          ...novos[idx].filtroPipa,
+          pertenceAPipa: novoStatusSelecionado,
+          termoDetectado: novoStatusSelecionado ? 'LIBERADO MANUAL' : 'BANIDO MANUAL',
+          motivo: novoStatusSelecionado
+            ? 'Confirmado como cliente de Pipa pelo operador'
+            : 'Marcado fora de Pipa no mapa (banido)',
+        },
+      };
       return novos;
     });
+
+    // Banimento imediato ou liberação no catálogo de clientes
+    try {
+      const codigo = item.codigoCliente;
+      const clienteExistente = await db.catalogoClientes.get(codigo);
+
+      if (!novoStatusSelecionado) {
+        // BANIMENTO AUTOMÁTICO IMEDIATO NO BANCO
+        await db.catalogoClientes.put({
+          codigo,
+          nome: item.nomeCliente || clienteExistente?.nome || `Cliente ${codigo}`,
+          endereco: item.endereco || clienteExistente?.endereco || '',
+          bairro: item.bairro || clienteExistente?.bairro || '',
+          pertenceAPipa: false,
+          motivoBanimento: 'Marcado fora de Pipa no mapa',
+          frequenciaUso: clienteExistente?.frequenciaUso || 0,
+          sincronizado: false,
+          deletado: false,
+          atualizadoEm: Date.now(),
+        });
+      } else {
+        // RE-INCLUSÃO EM PIPA
+        await db.catalogoClientes.put({
+          codigo,
+          nome: item.nomeCliente || clienteExistente?.nome || `Cliente ${codigo}`,
+          endereco: item.endereco || clienteExistente?.endereco || 'Praia da Pipa',
+          bairro: item.bairro || clienteExistente?.bairro || 'PIPA',
+          pertenceAPipa: true,
+          motivoBanimento: undefined,
+          frequenciaUso: clienteExistente?.frequenciaUso || 0,
+          sincronizado: false,
+          deletado: false,
+          atualizadoEm: Date.now(),
+        });
+      }
+    } catch (err) {
+      console.error('Erro ao atualizar status de banimento do cliente:', err);
+    }
   };
 
   /**
@@ -310,6 +482,26 @@ export function ScannerPromaxModal({
     setIsProcessando(true);
 
     try {
+      // 1. Assegura que todos os clientes que ficaram desmarcados fiquem gravados como banidos
+      for (const ent of itensEntregas) {
+        const existente = await db.catalogoClientes.get(ent.codigoCliente);
+        if (!ent.selecionado) {
+          await db.catalogoClientes.put({
+            codigo: ent.codigoCliente,
+            nome: ent.nomeCliente || existente?.nome || `Cliente ${ent.codigoCliente}`,
+            endereco: ent.endereco || existente?.endereco || '',
+            bairro: ent.bairro || existente?.bairro || '',
+            pertenceAPipa: false,
+            motivoBanimento: 'Marcado fora de Pipa no mapa',
+            frequenciaUso: existente?.frequenciaUso || 0,
+            sincronizado: false,
+            deletado: false,
+            atualizadoEm: Date.now(),
+          });
+        }
+      }
+
+      // 2. Cria o Mapa no Caderno com clientes detalhados
       const novoMapa = await criarMapa({
         numeroMapa: numeroMapa.trim(),
         motorista: motorista.trim().toUpperCase(),
@@ -645,23 +837,94 @@ export function ScannerPromaxModal({
               </div>
             </div>
 
-            {/* ALERTA DE GEOFENCING LOGICO */}
+            {/* ALERTA DE GEOFENCING E BANIMENTO AUTOMÁTICO */}
             <div className="bg-emerald-950/40 border border-emerald-800/50 p-3 rounded-2xl text-xs space-y-1">
               <div className="flex items-center justify-between font-bold text-emerald-300">
                 <span>Clientes de Pipa Selecionados: {itensEntregas.filter(e => e.selecionado).length}</span>
                 {totalForaPipa > 0 && (
                   <span className="text-amber-400 text-[11px]">
-                    {totalForaPipa} fora de Pipa filtrado(s)
+                    {totalForaPipa} fora / banido(s)
                   </span>
                 )}
               </div>
-              <p className="text-[11px] text-zinc-400">
-                Apenas entregas na vila de Pipa (Rua do Céu, Golfinhos, Albacora...) foram marcadas para o freteiro.
+              <p className="text-[11px] text-zinc-400 leading-relaxed">
+                Apenas entregas na vila de Pipa são computadas. <strong>Toque em um cliente para desmarcar:</strong> ele será automaticamente banido no banco para não entrar em nenhum mapa futuro.
               </p>
             </div>
 
-            {/* LISTA DE ENTREGAS COM TOGGLE MANUAL */}
-            <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+            {/* ADICIONAR / CORRIGIR CLIENTE MANUALMENTE CASO O OCR TENHA FALHADO */}
+            <div className="bg-[#121215] border border-zinc-800 p-3 rounded-2xl space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-zinc-300 uppercase tracking-wide flex items-center gap-1.5">
+                  <UserPlus className="w-4 h-4 text-emerald-400" />
+                  <span>Adicionar / Corrigir Cliente na Folha</span>
+                </span>
+                <span className="text-[10px] text-zinc-500">
+                  Caso o OCR tenha pulado
+                </span>
+              </div>
+
+              {sucessoAviso && (
+                <div className="p-2 bg-emerald-950/70 border border-emerald-800 text-emerald-300 text-xs rounded-xl font-bold flex items-center gap-1.5">
+                  <Check className="w-4 h-4 text-emerald-400" />
+                  <span>{sucessoAviso}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <div className="sm:col-span-4">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="Código (ex: 8834)"
+                    value={novoCodigoManual}
+                    onChange={e => handleMudarNovoCodigo(e.target.value)}
+                    className="w-full bg-[#1c1c22] border border-[#2B2B30] focus:border-emerald-500 rounded-xl px-3 py-2.5 text-xs font-mono font-bold text-amber-400 placeholder-zinc-600 focus:outline-none"
+                  />
+                </div>
+
+                <div className="sm:col-span-5">
+                  <input
+                    type="text"
+                    placeholder="Nome do Estabelecimento"
+                    value={novoNomeManual}
+                    onChange={e => setNovoNomeManual(e.target.value)}
+                    className="w-full bg-[#1c1c22] border border-[#2B2B30] focus:border-emerald-500 rounded-xl px-3 py-2.5 text-xs font-medium text-white placeholder-zinc-600 focus:outline-none"
+                  />
+                </div>
+
+                <div className="sm:col-span-3 flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      dispararVibracao(20);
+                      setNovoTemRetornavel(!novoTemRetornavel);
+                    }}
+                    title="Alternar se tem vasilhame retornável"
+                    className={`px-2.5 py-2.5 rounded-xl border text-xs font-bold transition flex items-center gap-1 ${
+                      novoTemRetornavel
+                        ? 'bg-amber-950/70 border-amber-600 text-amber-300'
+                        : 'bg-zinc-900 border-zinc-800 text-zinc-500'
+                    }`}
+                  >
+                    <Beer className="w-3.5 h-3.5" />
+                    <span>{novoTemRetornavel ? 'Grade' : 'Lata'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleAdicionarClienteManual}
+                    className="flex-1 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-bold text-xs py-2.5 rounded-xl flex items-center justify-center gap-1 shadow-md transition active:scale-95"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Incluir</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* LISTA DE ENTREGAS COM TOGGLE MANUAL E BANIMENTO AUTOMÁTICO */}
+            <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
               {itensEntregas.map((ent, idx) => (
                 <div
                   key={`${ent.codigoCliente}-${idx}`}
@@ -669,41 +932,58 @@ export function ScannerPromaxModal({
                   className={`p-2.5 rounded-xl border text-xs cursor-pointer flex items-center justify-between gap-2 transition ${
                     ent.selecionado
                       ? 'bg-[#161619] border-emerald-700/60 text-white'
-                      : 'bg-zinc-900/40 border-zinc-800 text-zinc-500 opacity-60'
+                      : 'bg-rose-950/20 border-rose-900/40 text-zinc-400 opacity-75'
                   }`}
                 >
-                  <div className="flex items-center gap-2 overflow-hidden">
+                  <div className="flex items-center gap-2 overflow-hidden flex-1">
                     <input
                       type="checkbox"
                       checked={ent.selecionado}
                       onChange={() => {}}
                       className="w-4 h-4 rounded text-emerald-600 bg-zinc-900 border-zinc-700 shrink-0"
                     />
-                    <div className="truncate">
+                    <div className="truncate flex-1">
                       <div className="flex items-center gap-1.5 font-bold">
-                        <span className="font-mono text-amber-400">{ent.codigoCliente}</span>
+                        <span className="font-mono text-amber-400 bg-amber-950/50 border border-amber-800/40 px-1 py-0.5 rounded text-[10px]">
+                          {ent.codigoCliente}
+                        </span>
                         <span className="truncate">{ent.nomeCliente}</span>
                       </div>
-                      <div className="text-[10px] text-zinc-400 truncate">
-                        {ent.endereco} • {ent.bairro}
+                      <div className="text-[10px] text-zinc-400 truncate flex items-center gap-1">
+                        <span>{ent.endereco} • {ent.bairro}</span>
+                        {ent.temRetornavel && (
+                          <span className="text-[9px] text-amber-400 font-bold bg-amber-950/60 px-1 rounded">RET</span>
+                        )}
                       </div>
+                      {!ent.selecionado && (
+                        <div className="text-[10px] text-rose-400 font-semibold flex items-center gap-1 mt-0.5">
+                          <Ban className="w-3 h-3 text-rose-400 shrink-0" />
+                          <span>Marcado fora de Pipa (Banido de novos mapas)</span>
+                        </div>
+                      )}
                     </div>
                   </div>
 
-                  <div className="text-right shrink-0">
-                    {ent.filtroPipa.termoDetectado === 'BANIDO MANUAL' ? (
-                      <span className="text-[10px] font-bold text-rose-300 bg-rose-950/80 border border-rose-800 px-1.5 py-0.5 rounded">
-                        BANIDO
-                      </span>
-                    ) : ent.filtroPipa.pertenceAPipa ? (
-                      <span className="text-[10px] font-bold text-emerald-400 bg-emerald-950/60 px-1.5 py-0.5 rounded">
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {ent.selecionado ? (
+                      <span className="text-[10px] font-bold text-emerald-400 bg-emerald-950/80 border border-emerald-700/60 px-2 py-0.5 rounded-md">
                         PIPA
                       </span>
                     ) : (
-                      <span className="text-[10px] font-bold text-zinc-500 bg-zinc-800 px-1.5 py-0.5 rounded">
-                        FORA
+                      <span className="text-[10px] font-bold text-rose-300 bg-rose-950/90 border border-rose-700 px-2 py-0.5 rounded-md flex items-center gap-1">
+                        <Ban className="w-3 h-3 text-rose-400" />
+                        <span>FORA / BANIDO</span>
                       </span>
                     )}
+
+                    <button
+                      type="button"
+                      onClick={e => handleRemoverItemEntrega(idx, e)}
+                      title="Remover cliente da lista"
+                      className="p-1 text-zinc-500 hover:text-rose-400 active:text-rose-500 rounded transition"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 </div>
               ))}
