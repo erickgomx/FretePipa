@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '@/db/localDb';
 import { MapaEntrega, formatarMoeda } from '@/types/domain';
-import { formatarDataISO } from '@/services/mapaService';
+import { formatarDataISO, recalcularTodasQuinzenas } from '@/services/mapaService';
 import { MapaCardCaderno } from '@/components/MapaCardCaderno';
 import { FormularioMapaModal } from '@/components/FormularioMapaModal';
 import { ScannerPromaxModal, comprimirImagem } from '@/components/ScannerPromaxModal';
@@ -45,6 +45,11 @@ export default function CadernoPage() {
   const [isCompactandoFoto, setIsCompactandoFoto] = useState<boolean>(false);
 
   const hojeIso = formatarDataISO(new Date());
+
+  // Reconciliação automática assíncrona na montagem
+  React.useEffect(() => {
+    recalcularTodasQuinzenas().catch(() => {});
+  }, []);
 
   // Consulta reativa de mapas ativos ordenados pela data e atualização decrescentes
   const mapas = useLiveQuery(async () => {
@@ -116,11 +121,35 @@ export default function CadernoPage() {
         .filter(q => q.status === 'aberta')
         .toArray();
 
-      const quinzenaAberta = todasAbertas.find(q => hojeIso >= q.dataInicio && hojeIso <= q.dataFim)
-        || todasAbertas.sort((a, b) => b.dataInicio.localeCompare(a.dataInicio))[0];
+      const baseQuinzenas = todasAbertas.length > 0 ? todasAbertas : await db.quinzenas.toArray();
 
-      let totalQuinzenaViagens = 0;
-      let totalQuinzenaCentavos = 0;
+      // Mapeia todas as quinzenas com seus mapas e totais calculados dinamicamente
+      const quinzenasComTotais = baseQuinzenas.map(q => {
+        const mapasDesta = todosMapasAtivos.filter(
+          m => m.quinzenaId === q.id || (m.dataOperacao >= q.dataInicio && m.dataOperacao <= q.dataFim)
+        );
+        return {
+          quinzena: q,
+          mapas: mapasDesta,
+          totalViagens: mapasDesta.reduce((acc, m) => acc + m.quantidadeViagens, 0),
+          totalCentavos: mapasDesta.reduce((acc, m) => acc + m.valorTotalCentavos, 0),
+        };
+      });
+
+      // Prioridade determinística:
+      // 1. Quinzena aberta com mapas cujo período compreende hoje
+      // 2. Quinzena aberta com mapas mais recentemente atualizada
+      // 3. Qualquer quinzena aberta compreendendo hoje
+      // 4. Qualquer quinzena aberta mais recente
+      const melhorCandidata =
+        quinzenasComTotais.find(c => c.mapas.length > 0 && hojeIso >= c.quinzena.dataInicio && hojeIso <= c.quinzena.dataFim)
+        || quinzenasComTotais.filter(c => c.mapas.length > 0).sort((a, b) => (b.quinzena.atualizadoEm || 0) - (a.quinzena.atualizadoEm || 0))[0]
+        || quinzenasComTotais.find(c => hojeIso >= c.quinzena.dataInicio && hojeIso <= c.quinzena.dataFim)
+        || quinzenasComTotais.sort((a, b) => b.quinzena.dataInicio.localeCompare(a.quinzena.dataInicio))[0];
+
+      const quinzenaAberta = melhorCandidata?.quinzena;
+      const totalQuinzenaViagens = melhorCandidata?.totalViagens ?? viagensHoje;
+      const totalQuinzenaCentavos = melhorCandidata?.totalCentavos ?? valorHojeCentavos;
       const tituloQuinzena = quinzenaAberta?.titulo || 'Quinzena Atual';
       let periodoLegivel = '27/10 a 10/11';
 
@@ -130,15 +159,6 @@ export default function CadernoPage() {
         if (pI.length === 3 && pF.length === 3) {
           periodoLegivel = `${pI[2]}/${pI[1]} a ${pF[2]}/${pF[1]}`;
         }
-
-        const mapasDaQuinzena = todosMapasAtivos.filter(
-          m => m.quinzenaId === quinzenaAberta.id || (m.dataOperacao >= quinzenaAberta.dataInicio && m.dataOperacao <= quinzenaAberta.dataFim)
-        );
-        totalQuinzenaViagens = mapasDaQuinzena.reduce((acc, m) => acc + m.quantidadeViagens, 0);
-        totalQuinzenaCentavos = mapasDaQuinzena.reduce((acc, m) => acc + m.valorTotalCentavos, 0);
-      } else {
-        totalQuinzenaViagens = viagensHoje;
-        totalQuinzenaCentavos = valorHojeCentavos;
       }
 
       return {

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '@/db/localDb';
 import { Quinzena, MapaEntrega, StatusQuinzena, formatarMoeda } from '@/types/domain';
@@ -13,6 +13,10 @@ import {
   abrirNoWhatsApp,
 } from '@/services/whatsappExporter';
 import {
+  recalcularTodasQuinzenas,
+  excluirQuinzena,
+} from '@/services/mapaService';
+import {
   CalendarRange,
   Calendar,
   Share2,
@@ -24,6 +28,10 @@ import {
   Check,
   Plus,
   Edit3,
+  RefreshCw,
+  Trash2,
+  Truck,
+  TrendingUp,
 } from 'lucide-react';
 
 export default function QuinzenasPage() {
@@ -33,12 +41,36 @@ export default function QuinzenasPage() {
   const [isCriandoNovaQuinzena, setIsCriandoNovaQuinzena] = useState<boolean>(false);
   const [mapaParaAuditar, setMapaParaAuditar] = useState<MapaEntrega | null>(null);
   const [copiadoTexto, setCopiadoTexto] = useState<boolean>(false);
+  const [isSincronizando, setIsSincronizando] = useState<boolean>(false);
 
-  // Carrega todas as quinzenas ordenadas decrescentes por data de início
+  // Reconciliação imediata na montagem para garantir zero divergência entre telas
+  useEffect(() => {
+    recalcularTodasQuinzenas().catch(() => {});
+  }, []);
+
+  // Carrega todas as quinzenas com totalizadores dinâmicos calculados a partir dos mapas ativos
   const todasQuinzenas = useLiveQuery(async () => {
     try {
-      const lista = await db.quinzenas.toArray();
-      return lista.sort((a, b) => b.dataInicio.localeCompare(a.dataInicio));
+      const [quinzenas, mapasAtivos] = await Promise.all([
+        db.quinzenas.toArray(),
+        db.mapas.filter(m => !m.deletado).toArray(),
+      ]);
+
+      const quinzenasComTotais = quinzenas.map(q => {
+        const mapasDesta = mapasAtivos.filter(
+          m => m.quinzenaId === q.id || (m.dataOperacao >= q.dataInicio && m.dataOperacao <= q.dataFim)
+        );
+        const totalViagens = mapasDesta.reduce((acc, m) => acc + m.quantidadeViagens, 0);
+        const valorTotalCentavos = mapasDesta.reduce((acc, m) => acc + m.valorTotalCentavos, 0);
+        return {
+          ...q,
+          totalViagens,
+          valorTotalCentavos,
+          quantidadeMapas: mapasDesta.length,
+        };
+      });
+
+      return quinzenasComTotais.sort((a, b) => b.dataInicio.localeCompare(a.dataInicio));
     } catch {
       return [];
     }
@@ -80,9 +112,45 @@ export default function QuinzenasPage() {
     }
   }, [quinzenaAtiva?.id, quinzenaAtiva?.dataInicio, quinzenaAtiva?.dataFim, quinzenaAtiva?.atualizadoEm]);
 
+  // Totais da quinzena ativa calculados estritamente dos mapas da quinzena (fonte única da verdade)
+  const totalViagensQuinzena = useMemo(() => {
+    return (mapasQuinzena || []).reduce((acc, m) => acc + m.quantidadeViagens, 0);
+  }, [mapasQuinzena]);
+
+  const totalCentavosQuinzena = useMemo(() => {
+    return (mapasQuinzena || []).reduce((acc, m) => acc + m.valorTotalCentavos, 0);
+  }, [mapasQuinzena]);
+
   const dispararVibracao = (duracao: number = 30) => {
     if (typeof window !== 'undefined' && navigator.vibrate) {
       navigator.vibrate(duracao);
+    }
+  };
+
+  // Recalcular e reconciliar manualmente todos os mapas e quinzenas
+  const handleRecalcularManual = async () => {
+    dispararVibracao(35);
+    setIsSincronizando(true);
+    try {
+      await recalcularTodasQuinzenas();
+    } finally {
+      setTimeout(() => setIsSincronizando(false), 600);
+    }
+  };
+
+  // Excluir quinzena duplicada ou obsoleta com redistribuição automática de mapas
+  const handleExcluirQuinzena = async () => {
+    if (!quinzenaAtiva) return;
+    const confirmou = window.confirm(
+      `Deseja realmente remover o período "${quinzenaAtiva.titulo}"? Os mapas vinculados permanecerão salvos e serão redistribuídos.`
+    );
+    if (!confirmou) return;
+    dispararVibracao(50);
+    try {
+      await excluirQuinzena(quinzenaAtiva.id);
+      setQuinzenaSelecionadaId(null);
+    } catch (err) {
+      console.error('Erro ao excluir quinzena:', err);
     }
   };
 
@@ -168,7 +236,7 @@ export default function QuinzenasPage() {
           <p className="text-xs text-zinc-500 italic">Nenhuma quinzena criada ainda</p>
         )}
 
-        {/* BOTÕES DE AÇÃO DO PERÍODO: EDITAR DATAS E NOVA QUINZENA */}
+        {/* BOTÕES DE AÇÃO DO PERÍODO: EDITAR DATAS, NOVA QUINZENA E EXCLUIR */}
         <div className="flex items-center gap-2 mt-2.5">
           {quinzenaAtiva && (
             <button
@@ -197,6 +265,17 @@ export default function QuinzenasPage() {
             <Plus className="w-4 h-4 text-emerald-400" />
             <span>Nova Quinzena</span>
           </button>
+
+          {todasQuinzenas && todasQuinzenas.length > 1 && quinzenaAtiva && (
+            <button
+              type="button"
+              onClick={handleExcluirQuinzena}
+              className="px-3 min-h-[44px] bg-rose-950/30 hover:bg-rose-950/50 border border-rose-900/50 rounded-xl text-xs font-bold text-rose-400 hover:text-rose-300 flex items-center justify-center gap-1 transition active:scale-95"
+              title="Excluir este período duplicado ou obsoleto"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
         {/* INFORMAÇÃO DETALHADA DO INTERVALO ATIVO */}
@@ -258,6 +337,62 @@ export default function QuinzenasPage() {
           </div>
         )}
       </section>
+
+      {/* CARD RESUMO EXECUTIVO DA QUINZENA (FONTE ÚNICA DA VERDADE) */}
+      {quinzenaAtiva && (
+        <section className="bg-[#18181B] border border-amber-900/40 bg-gradient-to-br from-[#18181B] to-amber-950/20 p-4 rounded-2xl shadow-xl space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-amber-400" />
+              <span className="text-xs font-black uppercase text-amber-300 tracking-wider">
+                Resumo Oficial da Quinzena
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleRecalcularManual}
+              disabled={isSincronizando}
+              className="text-[11px] font-bold text-zinc-400 hover:text-white flex items-center gap-1.5 bg-[#121215] px-2.5 py-1.5 rounded-xl border border-zinc-800 transition active:scale-95"
+              title="Reconcilia imediatamente todos os mapas e quinzenas com zero divergência"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${isSincronizando ? 'animate-spin' : ''}`} />
+              <span>{isSincronizando ? 'Reconciliando...' : 'Reconciliar Sincronia'}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="bg-[#101013] p-3 rounded-xl border border-zinc-800/90 flex flex-col justify-between">
+              <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Total Viagens</span>
+              <div className="text-2xl font-black text-amber-400 font-mono mt-1">
+                {totalViagensQuinzena}{' '}
+                <span className="text-xs font-semibold text-zinc-400">viagens</span>
+              </div>
+            </div>
+
+            <div className="bg-[#101013] p-3 rounded-xl border border-zinc-800/90 flex flex-col justify-between">
+              <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Valor a Receber</span>
+              <div className="text-2xl font-black text-emerald-400 font-mono mt-1">
+                {formatarMoeda(totalCentavosQuinzena)}
+              </div>
+            </div>
+
+            <div className="bg-[#101013] p-3 rounded-xl border border-zinc-800/90 flex flex-col justify-between">
+              <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Mapas / Caminhões</span>
+              <div className="text-2xl font-black text-white font-mono mt-1">
+                {(mapasQuinzena || []).length}{' '}
+                <span className="text-xs font-semibold text-zinc-400">caminhões</span>
+              </div>
+            </div>
+
+            <div className="bg-[#101013] p-3 rounded-xl border border-zinc-800/90 flex flex-col justify-between">
+              <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Tarifa Padrão</span>
+              <div className="text-2xl font-black text-zinc-300 font-mono mt-1">
+                R$ 52,50
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* BOTÕES DE AÇÃO: CONFERÊNCIA FADEL E EXPORTAÇÃO WHATSAPP */}
       {quinzenaAtiva && mapasQuinzena && mapasQuinzena.length > 0 && (

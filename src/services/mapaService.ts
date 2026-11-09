@@ -117,8 +117,9 @@ export async function atualizarPeriodoQuinzena(
     return resultado!;
   });
 
+  await recalcularTodasQuinzenas();
   agendarSincronizacaoSilenciosa();
-  return quinzenaAtualizada;
+  return (await db.quinzenas.get(quinzenaId)) || quinzenaAtualizada;
 }
 
 /**
@@ -165,70 +166,14 @@ export async function criarQuinzenaCustomizada(dados: {
         });
       }
     }
-
-    await recalcularTotaisQuinzenaInterno(novaQuinzena.id);
   });
 
+  await recalcularTodasQuinzenas();
   agendarSincronizacaoSilenciosa();
   return (await db.quinzenas.get(novaQuinzena.id)) || novaQuinzena;
 }
 
-/**
- * Garante que a quinzena atual em operação comece exatamente em 27/10/2026.
- */
-export async function garantirQuinzenaAtualIniciaEm27Out(): Promise<void> {
-  try {
-    const hojeIso = formatarDataISO(new Date());
-    const DATA_INICIO_ALVO = '2026-10-27';
 
-    // 1. Procura quinzena que já inicie em 2026-10-27
-    const jaExiste27 = await db.quinzenas
-      .filter(q => q.dataInicio === DATA_INICIO_ALVO)
-      .first();
-
-    if (jaExiste27) {
-      // Se ela existir, assegura o vínculo dos mapas atuais dentro do período
-      const mapasDoIntervalo = await db.mapas
-        .filter(m => !m.deletado && m.dataOperacao >= jaExiste27.dataInicio && m.dataOperacao <= jaExiste27.dataFim)
-        .toArray();
-      let houveMudanca = false;
-      for (const m of mapasDoIntervalo) {
-        if (m.quinzenaId !== jaExiste27.id) {
-          await db.mapas.update(m.id, { quinzenaId: jaExiste27.id, atualizadoEm: Date.now() });
-          houveMudanca = true;
-        }
-      }
-      if (houveMudanca) {
-        await recalcularTotaisQuinzena(jaExiste27.id);
-      }
-      return;
-    }
-
-    // 2. Se não existe com 27/10, busca a quinzena aberta atual
-    const quinzenaAberta = await db.quinzenas
-      .filter(q => q.status === 'aberta' && hojeIso >= q.dataInicio && hojeIso <= q.dataFim)
-      .first();
-
-    if (quinzenaAberta) {
-      await atualizarPeriodoQuinzena(quinzenaAberta.id, {
-        dataInicio: DATA_INICIO_ALVO,
-        dataFim: quinzenaAberta.dataFim < '2026-11-10' ? '2026-11-10' : quinzenaAberta.dataFim,
-        titulo: `Quinzena (27/10 a ${quinzenaAberta.dataFim.split('-')[2]}/${quinzenaAberta.dataFim.split('-')[1]})`,
-      });
-      return;
-    }
-
-    // 3. Se não houver nenhuma quinzena, cria a atual com 27/10 a 10/11
-    await criarQuinzenaCustomizada({
-      dataInicio: DATA_INICIO_ALVO,
-      dataFim: '2026-11-10',
-      titulo: 'Quinzena 27/10 a 10/11/2026',
-      status: 'aberta',
-    });
-  } catch (err) {
-    console.warn('[Quinzena] Falha não crítica na garantia da quinzena 27/10:', err);
-  }
-}
 
 /**
  * Encontra uma quinzena aberta que abranja a data, ou cria automaticamente uma nova.
@@ -531,6 +476,94 @@ export async function recalcularTotaisQuinzena(quinzenaId: string): Promise<void
   await db.transaction('rw', [db.mapas, db.quinzenas], async () => {
     await recalcularTotaisQuinzenaInterno(quinzenaId);
   });
+}
+
+/**
+ * Reconcilia e recalcula todas as quinzenas do sistema diretamente a partir dos mapas ativos.
+ * Garante que nunca haja divergência entre tabelas, seletores, resumos e exportações.
+ */
+export async function recalcularTodasQuinzenas(): Promise<void> {
+  try {
+    await db.transaction('rw', [db.mapas, db.quinzenas], async () => {
+      const [quinzenas, todosMapas] = await Promise.all([
+        db.quinzenas.toArray(),
+        db.mapas.filter(m => !m.deletado).toArray(),
+      ]);
+
+      if (quinzenas.length === 0) return;
+
+      // Ordena quinzenas por atualização mais recente para desempate
+      const quinzenasOrdenadas = [...quinzenas].sort((a, b) => (b.atualizadoEm || 0) - (a.atualizadoEm || 0));
+
+      // 1. Vincula cada mapa à quinzena correspondente por data de operação
+      for (const m of todosMapas) {
+        const compativeis = quinzenasOrdenadas.filter(
+          q => m.dataOperacao >= q.dataInicio && m.dataOperacao <= q.dataFim
+        );
+
+        let quinzenaAlvo: Quinzena | undefined;
+
+        if (compativeis.length === 1) {
+          quinzenaAlvo = compativeis[0];
+        } else if (compativeis.length > 1) {
+          // Se já está vinculado a uma das compatíveis, mantém o vínculo
+          const atualValida = compativeis.find(q => q.id === m.quinzenaId);
+          if (atualValida) {
+            quinzenaAlvo = atualValida;
+          } else {
+            // Prioriza quinzena aberta, depois a mais recente
+            quinzenaAlvo = compativeis.find(q => q.status === 'aberta') || compativeis[0];
+          }
+        } else {
+          // Nenhuma quinzena cobre a data exata do mapa: se pertence a uma existente, preserva
+          const existente = quinzenas.find(q => q.id === m.quinzenaId);
+          if (existente) {
+            quinzenaAlvo = existente;
+          }
+        }
+
+        if (quinzenaAlvo && m.quinzenaId !== quinzenaAlvo.id) {
+          await db.mapas.update(m.id, {
+            quinzenaId: quinzenaAlvo.id,
+            atualizadoEm: Date.now(),
+          });
+          m.quinzenaId = quinzenaAlvo.id;
+        }
+      }
+
+      // 2. Recalcula os totais de cada quinzena
+      for (const q of quinzenas) {
+        const mapasDesta = todosMapas.filter(m => m.quinzenaId === q.id);
+        const totalViagens = mapasDesta.reduce((acc, m) => acc + m.quantidadeViagens, 0);
+        const valorTotalCentavos = mapasDesta.reduce((acc, m) => acc + m.valorTotalCentavos, 0);
+
+        if (q.totalViagens !== totalViagens || q.valorTotalCentavos !== valorTotalCentavos) {
+          await db.quinzenas.update(q.id, {
+            totalViagens,
+            valorTotalCentavos,
+            atualizadoEm: Date.now(),
+          });
+        }
+      }
+    });
+  } catch (err) {
+    console.warn('[Quinzena] Erro ao recalcular todas as quinzenas:', err);
+  }
+}
+
+/**
+ * Exclui uma quinzena obsoleta ou duplicada com re-associação de mapas órfãos.
+ */
+export async function excluirQuinzena(quinzenaId: string): Promise<void> {
+  await db.transaction('rw', [db.quinzenas, db.mapas], async () => {
+    await db.quinzenas.delete(quinzenaId);
+    const mapasOrfaos = await db.mapas.filter(m => m.quinzenaId === quinzenaId && !m.deletado).toArray();
+    for (const m of mapasOrfaos) {
+      const qNova = await obterOuCriarQuinzenaParaData(m.dataOperacao);
+      await db.mapas.update(m.id, { quinzenaId: qNova.id, atualizadoEm: Date.now() });
+    }
+  });
+  await recalcularTodasQuinzenas();
 }
 
 /**
