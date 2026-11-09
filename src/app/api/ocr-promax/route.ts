@@ -3,7 +3,7 @@ import { GoogleGenAI, Type } from '@google/genai';
 import { z } from 'zod';
 
 const OcrRequestSchema = z.object({
-  imagensBase64: z.array(z.string().min(10)).min(1).max(3),
+  imagensBase64: z.array(z.string().min(10)).min(1).max(10),
 });
 
 export async function POST(req: NextRequest) {
@@ -59,19 +59,20 @@ export async function POST(req: NextRequest) {
     });
 
     const systemPrompt = `Você é um perito em digitalização e auditoria de documentos logísticos da Ambev / Fadel Transportes (sistema Promax Web - CD Natal).
-Sua missão é ler com precisão absoluta a folha fotografada (Relação de Entregas ou Mapa de Separação de Paletes) e extrair os dados estruturados em JSON estrito.
+Sua missão é ler com precisão absoluta as folhas fotografadas de um mesmo mapa (Relação de Entregas e/ou Mapa de Separação de Paletes, que podem conter Folha 1, Folha 2, Folha 3, etc.) e extrair os dados consolidados em JSON estrito.
 
-REGRAS DE LEITURA:
-1. Extraia o número do Mapa (ex: "76466", "76467" - normalmente impresso no topo).
+REGRAS DE LEITURA PARA MÚLTIPLAS FOLHAS:
+1. Extraia o número do Mapa (ex: "76466", "76467") que se repete no topo de todas as folhas do mesmo lote.
 2. Extraia a Placa do Veículo e a Data da Operação (formate como AAAA-MM-DD se possível).
-3. Na tabela de entregas, capture CADA cliente individual listado:
+3. Na tabela de entregas, CONSOLIDE todos os clientes listados em TODAS as folhas fotografadas:
+   - Se um cliente aparecer em mais de uma folha, unifique somando os pesos.
    - codigoCliente: código numérico do ponto de venda (ex: "8834", "4006", "69008", "78447").
    - nomeCliente: razão social ou nome fantasia do estabelecimento.
    - endereco: logradouro e número (ex: "Rua do Céu, 25", "Av. Baía dos Golfinhos, 744").
    - bairro: bairro impresso na folha (ex: "PIPA", "CENTRO", "PRAIA DA PIPA", "TIBAU DO SUL").
    - pesoKg: peso total das mercadorias daquele cliente em kg, se legível.
    - temRetornavel: true se houver qualquer item retornável (600ml, 1L, Litrão, Garrafeira, Engradado, Retornável, CX RET, Vasilhame), false se for exclusivamente descartável (lata, pet, one way).
-4. Ignore cabeçalhos repetidos e totalizadores parciais como entregas.`;
+4. Ignore cabeçalhos repetidos e totalizadores parciais como se fossem clientes.`;
 
     const promptText = 'Analise a imagem da folha Promax anexa e extraia todos os dados de entregas conforme as regras.';
 

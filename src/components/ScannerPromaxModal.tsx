@@ -105,7 +105,7 @@ export function ScannerPromaxModal({ aoFechar, aoMapaCriado }: ScannerPromaxModa
   };
 
   /**
-   * Trata seleção de fotos
+   * Trata seleção de fotos (permite até 10 folhas do mesmo mapa)
    */
   const handleSelecionarArquivos = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -116,13 +116,17 @@ export function ScannerPromaxModal({ aoFechar, aoMapaCriado }: ScannerPromaxModa
 
     try {
       const novasFotos: string[] = [];
-      for (let i = 0; i < Math.min(files.length, 2); i++) {
+      for (let i = 0; i < files.length; i++) {
         const comprimida = await comprimirImagem(files[i]);
         novasFotos.push(comprimida);
       }
-      setFotosBase64(prev => [...prev, ...novasFotos].slice(0, 2));
-    } catch (err: any) {
+      setFotosBase64(prev => [...prev, ...novasFotos].slice(0, 10));
+    } catch {
       setErro('Falha ao processar fotos. Tente novamente.');
+    } finally {
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
     }
   };
 
@@ -337,57 +341,97 @@ export function ScannerPromaxModal({ aoFechar, aoMapaCriado }: ScannerPromaxModa
               className="hidden"
             />
 
-            <div
-              onClick={() => fileInputRef.current?.click()}
-              className="border-2 border-dashed border-zinc-700 hover:border-emerald-500 bg-[#121215] active:bg-zinc-800/60 rounded-3xl p-6 text-center cursor-pointer transition space-y-3"
-            >
-              <div className="w-16 h-16 mx-auto rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
-                <Camera className="w-8 h-8" />
-              </div>
-              <div>
-                <h3 className="text-sm font-black text-white">Fotografar Folha Promax</h3>
-                <p className="text-xs text-zinc-400 mt-1 max-w-xs mx-auto">
-                  Tire foto nítida da folha de entregas da Ambev/Fadel. Pode enviar até 2 fotos.
-                </p>
-              </div>
-              <button
-                type="button"
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl shadow-md"
+            {/* SE NENHUMA FOTO FOI TIRADA AINDA */}
+            {fotosBase64.length === 0 ? (
+              <div
+                onClick={() => fileInputRef.current?.click()}
+                className="border-2 border-dashed border-zinc-700 hover:border-emerald-500 bg-[#121215] active:bg-zinc-800/60 rounded-3xl p-8 text-center cursor-pointer transition space-y-3"
               >
-                <Upload className="w-3.5 h-3.5" />
-                <span>Abrir Câmera / Galeria</span>
-              </button>
-            </div>
+                <div className="w-16 h-16 mx-auto rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+                  <Camera className="w-8 h-8" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-white">Fotografar Folha 1 do Mapa</h3>
+                  <p className="text-xs text-zinc-400 mt-1 max-w-xs mx-auto leading-relaxed">
+                    Aponte a câmera para a primeira folha da Ambev/Fadel. Se o mapa tiver mais folhas grampeadas, você poderá adicionar em seguida!
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1.5 px-5 py-3 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl shadow-lg"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>Fotografar Folha 1</span>
+                </button>
+              </div>
+            ) : (
+              /* SE JÁ HOUVER FOLHAS FOTOGRAFADAS */
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-zinc-300 uppercase tracking-wide flex items-center gap-1.5">
+                    <Layers className="w-4 h-4 text-emerald-400" />
+                    <span>Folhas Fotografadas deste Mapa ({fotosBase64.length})</span>
+                  </span>
+                  <span className="text-[11px] text-amber-400 font-semibold">
+                    {fotosBase64.length === 1 ? '1 folha adicionada' : `${fotosBase64.length} folhas acumuladas`}
+                  </span>
+                </div>
 
-            {/* PRÉVIA DAS FOTOS CAPTURADAS */}
-            {fotosBase64.length > 0 && (
-              <div className="space-y-2">
-                <span className="text-xs font-bold text-zinc-300 uppercase tracking-wide">
-                  Fotos Capturadas ({fotosBase64.length}/2):
-                </span>
-                <div className="grid grid-cols-2 gap-2">
+                {/* GRADE DE FOLHAS CAPTURADAS COM NUMERAÇÃO VISUAL */}
+                <div className="grid grid-cols-2 gap-2.5">
                   {fotosBase64.map((foto, idx) => (
                     <div
                       key={idx}
-                      className="relative rounded-2xl overflow-hidden border border-zinc-700 bg-black aspect-[3/4]"
+                      className="relative rounded-2xl overflow-hidden border-2 border-zinc-700 bg-black aspect-[3/4] shadow-md group"
                     >
                       <img
                         src={foto}
-                        alt={`Foto da folha ${idx + 1}`}
+                        alt={`Folha ${idx + 1}`}
                         className="w-full h-full object-cover"
                       />
+                      
+                      {/* Selo com número da Folha */}
+                      <div className="absolute top-2 left-2 bg-black/80 backdrop-blur border border-zinc-700 text-amber-400 text-xs font-black px-2.5 py-1 rounded-lg">
+                        Folha {idx + 1}
+                      </div>
+
+                      {/* Botão de excluir esta folha */}
                       <button
                         type="button"
                         onClick={() => {
-                          dispararVibracao(20);
+                          dispararVibracao(25);
                           setFotosBase64(prev => prev.filter((_, i) => i !== idx));
                         }}
-                        className="absolute top-2 right-2 p-1.5 bg-black/70 hover:bg-rose-900 text-white rounded-full"
+                        title="Remover esta folha"
+                        className="absolute top-2 right-2 p-1.5 bg-rose-950/80 hover:bg-rose-900 border border-rose-700 text-white rounded-full shadow-lg"
                       >
                         <X className="w-4 h-4" />
                       </button>
                     </div>
                   ))}
+
+                  {/* CARD PARA ADICIONAR MAIS UMA FOLHA DO MAPA */}
+                  {fotosBase64.length < 10 && (
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="rounded-2xl border-2 border-dashed border-amber-500/50 hover:border-amber-400 active:bg-amber-950/30 bg-[#141418] aspect-[3/4] flex flex-col items-center justify-center gap-2 text-center p-3 transition"
+                    >
+                      <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
+                        <Plus className="w-6 h-6 stroke-[3]" />
+                      </div>
+                      <span className="text-xs font-black text-amber-300 leading-tight">
+                        + Fotografar<br />Folha {fotosBase64.length + 1}
+                      </span>
+                      <span className="text-[10px] text-zinc-500">
+                        Mesmo Mapa
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="bg-zinc-900/80 border border-zinc-800 p-3 rounded-2xl text-[11px] text-zinc-400 leading-relaxed">
+                  💡 Se o mapa tiver mais folhas grampeadas com clientes, toque em <strong>+ Fotografar Folha {fotosBase64.length + 1}</strong>. Quando terminar todas as folhas deste mapa, toque no botão verde <strong>Concluído</strong> abaixo.
                 </div>
               </div>
             )}
@@ -537,10 +581,23 @@ export function ScannerPromaxModal({ aoFechar, aoMapaCriado }: ScannerPromaxModa
               onClick={handleProcessarOCR}
               className="w-full min-h-[56px] bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 disabled:opacity-40 text-white font-black text-sm rounded-2xl flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/40 transition"
             >
-              <Sparkles className="w-5 h-5 text-amber-300" />
-              <span>
-                {isProcessando ? 'ANALISANDO FOLHA COM IA...' : `PROCESSAR ${fotosBase64.length} FOTO(S) DA FOLHA`}
-              </span>
+              {isProcessando ? (
+                <>
+                  <Sparkles className="w-5 h-5 text-amber-300 animate-spin" />
+                  <span>
+                    CONSOLIDANDO {fotosBase64.length} FOLHA{fotosBase64.length > 1 ? 'S' : ''} COM IA...
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Check className="w-5 h-5 text-amber-300 stroke-[3]" />
+                  <span>
+                    {fotosBase64.length === 0
+                      ? 'AGUARDANDO FOTOGRAFAR FOLHA 1'
+                      : `CONCLUÍDO (${fotosBase64.length} FOLHA${fotosBase64.length > 1 ? 'S' : ''}) — PROCESSAR MAPA`}
+                  </span>
+                </>
+              )}
             </button>
           ) : (
             <button
