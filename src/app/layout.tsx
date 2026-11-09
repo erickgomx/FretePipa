@@ -3,6 +3,7 @@ import './globals.css';
 import { SyncStatusHeader } from '@/components/SyncStatusHeader';
 import { BottomNav } from '@/components/BottomNav';
 import { PwaRegister } from '@/components/PwaRegister';
+import { AuthGate } from '@/components/AuthGate';
 
 export const metadata: Metadata = {
   title: 'FretePipa — Controle de Fretes e Auditoria',
@@ -40,13 +41,15 @@ export default function RootLayout({
       </head>
       <body className="bg-[#09090B] text-[#FAFAFA] min-h-screen antialiased flex flex-col selection:bg-emerald-600 selection:text-white">
         <PwaRegister />
-        <div className="w-full max-w-lg mx-auto flex flex-col min-h-screen relative shadow-2xl bg-[#09090B] border-x border-[#1c1c20]">
-          <SyncStatusHeader />
-          <main className="flex-1 pb-24 px-3 pt-3">
-            {children}
-          </main>
-          <BottomNav />
-        </div>
+        <AuthGate>
+          <div className="w-full max-w-lg mx-auto flex flex-col min-h-screen relative shadow-2xl bg-[#09090B] border-x border-[#1c1c20]">
+            <SyncStatusHeader />
+            <main className="flex-1 pb-24 px-3 pt-3">
+              {children}
+            </main>
+            <BottomNav />
+          </div>
+        </AuthGate>
       </body>
     </html>
   );
