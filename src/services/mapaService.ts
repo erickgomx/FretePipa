@@ -8,6 +8,7 @@ import {
   ClienteMapa,
 } from '@/types/domain';
 import { db } from '@/db/localDb';
+import { agendarSincronizacaoSilenciosa } from '@/services/syncEngine';
 
 // Geração de UUID compatível com browsers e node
 function gerarUUID(): string {
@@ -224,6 +225,7 @@ export async function criarMapa(dados: DadosCriacaoMapa): Promise<MapaEntrega> {
     await recalcularTotaisQuinzenaInterno(quinzena.id);
   });
 
+  agendarSincronizacaoSilenciosa();
   return novoMapa;
 }
 
@@ -248,6 +250,8 @@ export async function atualizarViagensMapa(mapaId: string, novaQuantidade: numbe
 
     await recalcularTotaisQuinzenaInterno(mapa.quinzenaId);
   });
+
+  agendarSincronizacaoSilenciosa();
 }
 
 /**
@@ -278,6 +282,8 @@ export async function atualizarMapa(dados: Partial<MapaEntrega> & { id: string }
     await db.mapas.update(dados.id, updatePayload);
     await recalcularTotaisQuinzenaInterno(mapaAtual.quinzenaId);
   });
+
+  agendarSincronizacaoSilenciosa();
 }
 
 /**
@@ -296,6 +302,8 @@ export async function excluirMapa(mapaId: string): Promise<void> {
 
     await recalcularTotaisQuinzenaInterno(mapa.quinzenaId);
   });
+
+  agendarSincronizacaoSilenciosa();
 }
 
 /**

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { SyncStatusHeader } from '@/components/SyncStatusHeader';
 import { BottomNav } from '@/components/BottomNav';
+import { PwaRegister } from '@/components/PwaRegister';
 
 export const metadata: Metadata = {
   title: 'FretePipa — Controle de Fretes e Auditoria',
@@ -38,6 +39,7 @@ export default function RootLayout({
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
       </head>
       <body className="bg-[#09090B] text-[#FAFAFA] min-h-screen antialiased flex flex-col selection:bg-emerald-600 selection:text-white">
+        <PwaRegister />
         <div className="w-full max-w-lg mx-auto flex flex-col min-h-screen relative shadow-2xl bg-[#09090B] border-x border-[#1c1c20]">
           <SyncStatusHeader />
           <main className="flex-1 pb-24 px-3 pt-3">
