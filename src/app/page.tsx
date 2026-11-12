@@ -19,6 +19,8 @@ import {
   Sparkles,
   Camera,
   Share2,
+  Image as ImageIcon,
+  Upload,
 } from 'lucide-react';
 
 interface GrupoDia {
@@ -41,6 +43,7 @@ export default function CadernoPage() {
   } | null>(null);
 
   const cameraInputRef = React.useRef<HTMLInputElement>(null);
+  const galeriaInputRef = React.useRef<HTMLInputElement>(null);
   const [fotosCapturadas, setFotosCapturadas] = useState<string[]>([]);
   const [isCompactandoFoto, setIsCompactandoFoto] = useState<boolean>(false);
 
@@ -209,7 +212,7 @@ export default function CadernoPage() {
     });
   };
 
-  // Abre a câmera imediatamente no clique do botão principal (zero cliques intermediários)
+  // Abre a câmera diretamente para fotografar a folha física
   const handleIniciarScannerCamera = () => {
     dispararVibracao(40);
     if (cameraInputRef.current) {
@@ -219,7 +222,17 @@ export default function CadernoPage() {
     }
   };
 
-  // Processa a foto tirada na câmera nativa e abre o modal já com a Folha 1 carregada
+  // Abre a galeria / seletor de arquivos para escolher foto recebida pelo WhatsApp
+  const handleIniciarScannerGaleria = () => {
+    dispararVibracao(40);
+    if (galeriaInputRef.current) {
+      galeriaInputRef.current.click();
+    } else {
+      setModalOcrAberto(true);
+    }
+  };
+
+  // Processa a foto tirada na câmera ou recebida na galeria e abre o modal já com a Folha 1 carregada
   const handleFotoCameraInicial = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
@@ -241,20 +254,27 @@ export default function CadernoPage() {
       setModalOcrAberto(true);
     } finally {
       setIsCompactandoFoto(false);
-      if (cameraInputRef.current) {
-        cameraInputRef.current.value = '';
-      }
+      if (cameraInputRef.current) cameraInputRef.current.value = '';
+      if (galeriaInputRef.current) galeriaInputRef.current.value = '';
     }
   };
 
   return (
     <div className="space-y-4">
-      {/* INPUT NATIVO INVISÍVEL DISPARADO DIRETAMENTE PELO BOTÃO DA TELA INICIAL */}
+      {/* INPUTS INVISÍVEIS: CÂMERA DIRETA E GALERIA/WHATSAPP */}
       <input
         ref={cameraInputRef}
         type="file"
         accept="image/*"
         capture="environment"
+        multiple
+        onChange={handleFotoCameraInicial}
+        className="hidden"
+      />
+      <input
+        ref={galeriaInputRef}
+        type="file"
+        accept="image/*"
         multiple
         onChange={handleFotoCameraInicial}
         className="hidden"
@@ -312,29 +332,47 @@ export default function CadernoPage() {
         </Link>
       </section>
 
-      {/* BOTÕES DE AÇÃO: NOVO MAPA & ESCANEAR FOLHA OCR COM CORES DA MARCA */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+      {/* BOTÕES DE AÇÃO: NOVO MAPA, FOTOGRAFAR CÂMERA & FOTO DO WHATSAPP */}
+      <section className="space-y-2.5">
+        {/* Linha 1: Dupla opção para processar a folha com IA */}
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            disabled={isCompactandoFoto}
+            onClick={handleIniciarScannerCamera}
+            className="min-h-[58px] bg-gradient-to-r from-[#EAB308] to-[#CA8A04] hover:from-[#FACC15] hover:to-[#EAB308] active:from-[#CA8A04] active:to-[#A16207] text-black font-black text-xs sm:text-sm rounded-2xl flex items-center justify-center gap-2 shadow-xl shadow-amber-950/40 transition active:scale-[0.98] border border-[#FACC15] p-2 text-center"
+          >
+            <div className="bg-black/15 p-1.5 rounded-xl shrink-0">
+              <Camera className={`w-4 h-4 text-black stroke-[2.5] ${isCompactandoFoto ? 'animate-spin' : ''}`} />
+            </div>
+            <span className="leading-tight">
+              {isCompactandoFoto ? 'ABRINDO...' : 'FOTOGRAFAR (CÂMERA)'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={isCompactandoFoto}
+            onClick={handleIniciarScannerGaleria}
+            className="min-h-[58px] bg-[#202026] hover:bg-[#282830] active:bg-[#18181f] text-amber-300 font-black text-xs sm:text-sm rounded-2xl flex items-center justify-center gap-2 shadow-xl border border-zinc-700/80 transition active:scale-[0.98] p-2 text-center"
+          >
+            <div className="bg-amber-500/15 p-1.5 rounded-xl shrink-0">
+              <ImageIcon className="w-4 h-4 text-amber-400 stroke-[2.5]" />
+            </div>
+            <span className="leading-tight">FOTO RECEBIDA (WHATSAPP)</span>
+          </button>
+        </div>
+
+        {/* Linha 2: Novo Mapa Manual */}
         <button
           type="button"
           onClick={handleAbrirNovoMapa}
-          className="min-h-[58px] bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-black text-sm rounded-2xl flex items-center justify-center gap-2.5 shadow-xl shadow-emerald-950/60 transition active:scale-[0.98] border border-emerald-500/40"
+          className="w-full min-h-[48px] bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-black text-xs sm:text-sm rounded-2xl flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/50 transition active:scale-[0.98] border border-emerald-500/40"
         >
-          <div className="bg-white/20 p-1.5 rounded-xl">
-            <Plus className="w-5 h-5 text-white stroke-[3]" />
+          <div className="bg-white/20 p-1 rounded-lg">
+            <Plus className="w-4 h-4 text-white stroke-[3]" />
           </div>
           <span>+ NOVO MAPA MANUAL</span>
-        </button>
-
-        <button
-          type="button"
-          disabled={isCompactandoFoto}
-          onClick={handleIniciarScannerCamera}
-          className="min-h-[58px] bg-gradient-to-r from-[#EAB308] to-[#CA8A04] hover:from-[#FACC15] hover:to-[#EAB308] active:from-[#CA8A04] active:to-[#A16207] text-black font-black text-sm rounded-2xl flex items-center justify-center gap-2.5 shadow-xl shadow-amber-950/50 transition active:scale-[0.98] border border-[#FACC15]"
-        >
-          <div className="bg-black/15 p-1.5 rounded-xl">
-            <Camera className={`w-5 h-5 text-black stroke-[2.5] ${isCompactandoFoto ? 'animate-spin' : ''}`} />
-          </div>
-          <span>{isCompactandoFoto ? 'ABRINDO CÂMERA...' : 'ESCANEAR FOLHA PROMAX'}</span>
         </button>
       </section>
 

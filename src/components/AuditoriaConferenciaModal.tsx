@@ -1,7 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { MapaEntrega, formatarMoeda, Quinzena } from '@/types/domain';
+import { db } from '@/db/localDb';
+import { comprimirImagem } from '@/components/ScannerPromaxModal';
 import {
   gerarTextoContestacaoMapa,
   copiarParaAreaDeTransferencia,
@@ -16,6 +18,10 @@ import {
   Check,
   ShieldAlert,
   ArrowRight,
+  Camera,
+  Image as ImageIcon,
+  Sparkles,
+  FileSpreadsheet,
 } from 'lucide-react';
 
 interface AuditoriaConferenciaModalProps {
@@ -47,9 +53,136 @@ export function AuditoriaConferenciaModal({
 
   const [copiadoId, setCopiadoId] = useState<string | null>(null);
 
+  // Estados da conferência inteligente por foto da Planilha Fadel
+  const [isLendoPlanilha, setIsLendoPlanilha] = useState<boolean>(false);
+  const [segundosLendoPlanilha, setSegundosLendoPlanilha] = useState<number>(0);
+  const [progressoLendoPlanilha, setProgressoLendoPlanilha] = useState<number>(10);
+  const [statusLendoPlanilha, setStatusLendoPlanilha] = useState<string>('Iniciando...');
+  const [sucessoConferenciaMsg, setSucessoConferenciaMsg] = useState<string | null>(null);
+  const [erroConferencia, setErroConferencia] = useState<string | null>(null);
+
+  const fadelCameraInputRef = useRef<HTMLInputElement>(null);
+  const fadelGaleriaInputRef = useRef<HTMLInputElement>(null);
+
   const dispararVibracao = (duracao: number = 30) => {
     if (typeof window !== 'undefined' && navigator.vibrate) {
       navigator.vibrate(duracao);
+    }
+  };
+
+  /**
+   * Processa a foto recebida da Planilha da Fadel (Câmera ou Galeria/WhatsApp)
+   */
+  const handleFotoPlanilhaFadel = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    dispararVibracao(40);
+    setIsLendoPlanilha(true);
+    setErroConferencia(null);
+    setSucessoConferenciaMsg(null);
+    setSegundosLendoPlanilha(0);
+    setProgressoLendoPlanilha(15);
+    setStatusLendoPlanilha('Compactando foto da planilha...');
+
+    const timer = setInterval(() => {
+      setSegundosLendoPlanilha(prev => {
+        const novo = prev + 1;
+        if (novo < 3) {
+          setStatusLendoPlanilha('Compactando foto da planilha...');
+          setProgressoLendoPlanilha(Math.min(30, 15 + novo * 5));
+        } else if (novo < 7) {
+          setStatusLendoPlanilha('Transmitindo para a IA de Visão...');
+          setProgressoLendoPlanilha(Math.min(60, 30 + (novo - 3) * 7));
+        } else {
+          setStatusLendoPlanilha('Decodificando mapas e viagens da Fadel...');
+          setProgressoLendoPlanilha(prevProg => Math.min(95, prevProg + 1));
+        }
+        return novo;
+      });
+    }, 1000);
+
+    try {
+      const pinCfg = await db.configuracoes.get('appPin');
+      const pin = pinCfg?.valor as string | undefined;
+
+      const fotoBase64 = await comprimirImagem(files[0]);
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 60000);
+
+      const res = await fetch('/api/ocr-conferencia-fadel', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(pin ? { 'x-app-pin': pin } : {}),
+        },
+        body: JSON.stringify({ imagensBase64: [fotoBase64] }),
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeoutId);
+
+      const json = await res.json();
+      if (!res.ok || !json.sucesso) {
+        throw new Error(json.erro || 'Falha na leitura automática da planilha Fadel.');
+      }
+
+      const linhas = json.dados?.linhas || [];
+      if (linhas.length === 0) {
+        throw new Error('Nenhuma linha de mapa identificada na foto enviada. Verifique o enquadramento.');
+      }
+
+      let encontradosCount = 0;
+      let divergenciasCount = 0;
+
+      setConferencias(prev => {
+        const atualizado = { ...prev };
+        for (const linha of linhas) {
+          const numLimpo = String(linha.numeroMapa || '').trim();
+          if (!numLimpo) continue;
+
+          // Procura mapa com correspondência exata ou parcial
+          const mapa = mapas.find(m =>
+            m.numeroMapa.trim() === numLimpo ||
+            m.numeroMapa.includes(numLimpo) ||
+            numLimpo.includes(m.numeroMapa.trim())
+          );
+
+          if (mapa) {
+            encontradosCount++;
+            const fadelViagens = Number(linha.quantidadeViagens) || 0;
+            const confExato = fadelViagens === mapa.quantidadeViagens;
+            if (!confExato) divergenciasCount++;
+
+            atualizado[mapa.id] = {
+              conferido: confExato,
+              viagensFadel: fadelViagens,
+            };
+          }
+        }
+        return atualizado;
+      });
+
+      setProgressoLendoPlanilha(100);
+      setStatusLendoPlanilha('Concluído!');
+      if (divergenciasCount > 0) {
+        setSucessoConferenciaMsg(
+          `Planilha lida! ${encontradosCount} mapas localizados com ${divergenciasCount} divergência(s) encontrada(s).`
+        );
+      } else {
+        setSucessoConferenciaMsg(
+          `Perfeito! ${encontradosCount} mapas localizados e 100% batendo com o app!`
+        );
+      }
+    } catch (err: any) {
+      console.error('Erro ao ler planilha Fadel:', err);
+      setErroConferencia(err.message || 'Falha ao processar foto da planilha Fadel.');
+    } finally {
+      clearInterval(timer);
+      setIsLendoPlanilha(false);
+      if (fadelCameraInputRef.current) fadelCameraInputRef.current.value = '';
+      if (fadelGaleriaInputRef.current) fadelGaleriaInputRef.current.value = '';
     }
   };
 
@@ -124,6 +257,103 @@ export function AuditoriaConferenciaModal({
           >
             <X className="w-5 h-5" />
           </button>
+        </div>
+
+        {/* SEÇÃO IA: CONFERÊNCIA AUTOMÁTICA POR FOTO DA PLANILHA FADEL */}
+        <div className="bg-[#141418] border-b border-[#27272A] p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-amber-300 uppercase tracking-wide flex items-center gap-1.5">
+              <Sparkles className="w-4 h-4 text-amber-400" />
+              <span>Conferir com Foto da Planilha (IA)</span>
+            </span>
+            <span className="text-[10px] text-zinc-400 font-mono">
+              Ambev / Fadel
+            </span>
+          </div>
+
+          {/* Inputs invisíveis: Câmera Nativa e Seletor de Arquivos (WhatsApp/Galeria) */}
+          <input
+            ref={fadelCameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={handleFotoPlanilhaFadel}
+            className="hidden"
+          />
+          <input
+            ref={fadelGaleriaInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleFotoPlanilhaFadel}
+            className="hidden"
+          />
+
+          {/* Feedback de processamento OCR da Planilha Fadel */}
+          {isLendoPlanilha ? (
+            <div className="bg-[#18181D] border border-amber-500/50 rounded-2xl p-3.5 space-y-2 shadow-lg animate-in fade-in">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-amber-400 animate-spin" />
+                  <span className="text-xs font-bold text-white">
+                    Lendo Planilha da Fadel com IA...
+                  </span>
+                </div>
+                <span className="text-xs font-mono font-bold text-amber-400 bg-amber-950/80 px-2 py-0.5 rounded border border-amber-800">
+                  ⏱️ {segundosLendoPlanilha}s
+                </span>
+              </div>
+              <div className="w-full bg-zinc-900 h-2 rounded-full overflow-hidden border border-zinc-800">
+                <div
+                  className="bg-gradient-to-r from-amber-500 to-emerald-400 h-full rounded-full transition-all duration-300"
+                  style={{ width: `${Math.min(100, Math.max(10, progressoLendoPlanilha))}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                <span className="truncate pr-2">{statusLendoPlanilha}</span>
+                <span className="font-mono text-emerald-400 font-bold">{Math.round(progressoLendoPlanilha)}%</span>
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  dispararVibracao(35);
+                  fadelCameraInputRef.current?.click();
+                }}
+                className="py-2.5 px-2 bg-gradient-to-r from-[#CA8A04]/20 to-[#EAB308]/20 hover:from-[#CA8A04]/30 hover:to-[#EAB308]/30 active:scale-95 border border-amber-500/40 rounded-xl text-xs font-bold text-amber-300 flex items-center justify-center gap-1.5 transition shadow-sm"
+              >
+                <Camera className="w-4 h-4 text-amber-400" />
+                <span>Fotografar Planilha</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  dispararVibracao(35);
+                  fadelGaleriaInputRef.current?.click();
+                }}
+                className="py-2.5 px-2 bg-zinc-800/80 hover:bg-zinc-700/80 active:scale-95 border border-zinc-700 rounded-xl text-xs font-bold text-zinc-200 flex items-center justify-center gap-1.5 transition shadow-sm"
+              >
+                <ImageIcon className="w-4 h-4 text-emerald-400" />
+                <span>Foto do WhatsApp</span>
+              </button>
+            </div>
+          )}
+
+          {sucessoConferenciaMsg && (
+            <div className="p-2.5 bg-emerald-950/60 border border-emerald-700 rounded-xl text-xs text-emerald-300 flex items-center gap-2 font-medium animate-in fade-in">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>{sucessoConferenciaMsg}</span>
+            </div>
+          )}
+
+          {erroConferencia && (
+            <div className="p-2.5 bg-rose-950/60 border border-rose-800 rounded-xl text-xs text-rose-300 flex items-center gap-2 font-medium animate-in fade-in">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+              <span>{erroConferencia}</span>
+            </div>
+          )}
         </div>
 
         {/* RESUMO DE AUDITORIA COMPARATIVO */}

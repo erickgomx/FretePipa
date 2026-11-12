@@ -20,6 +20,7 @@ import {
   Ban,
   Trash2,
   UserPlus,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { analisarPertenceAPipa, ResultadoFiltroPipa } from '@/services/filtroPipaService';
 import { criarMapa, formatarDataISO, obterTarifaPadrao, obterUltimoMotorista } from '@/services/mapaService';
@@ -121,7 +122,8 @@ export function ScannerPromaxModal({
   const [novoTemRetornavel, setNovoTemRetornavel] = useState<boolean>(true);
   const [sucessoAviso, setSucessoAviso] = useState<string | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const galeriaInputRef = useRef<HTMLInputElement>(null);
 
   // Monitora outros mapas existentes nesta mesma data para ocasiões de múltiplos caminhões
   const outrosMapasNoDia = useLiveQuery(async () => {
@@ -161,9 +163,8 @@ export function ScannerPromaxModal({
     } catch {
       setErro('Falha ao processar fotos. Tente novamente.');
     } finally {
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
-      }
+      if (cameraInputRef.current) cameraInputRef.current.value = '';
+      if (galeriaInputRef.current) galeriaInputRef.current.value = '';
     }
   };
 
@@ -612,10 +613,18 @@ export function ScannerPromaxModal({
         {etapa === 'captura' && (
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
             <input
-              ref={fileInputRef}
+              ref={cameraInputRef}
               type="file"
               accept="image/*"
               capture="environment"
+              multiple
+              onChange={handleSelecionarArquivos}
+              className="hidden"
+            />
+            <input
+              ref={galeriaInputRef}
+              type="file"
+              accept="image/*"
               multiple
               onChange={handleSelecionarArquivos}
               className="hidden"
@@ -659,28 +668,42 @@ export function ScannerPromaxModal({
               </div>
             )}
 
-            {/* SE NENHUMA FOTO FOI TIRADA AINDA */}
+            {/* SE NENHUMA FOTO FOI CARREGADA AINDA */}
             {fotosBase64.length === 0 ? (
-              <div
-                onClick={() => fileInputRef.current?.click()}
-                className="border-2 border-dashed border-zinc-700 hover:border-emerald-500 bg-[#121215] active:bg-zinc-800/60 rounded-3xl p-8 text-center cursor-pointer transition space-y-3"
-              >
+              <div className="border-2 border-dashed border-zinc-700 bg-[#121215] rounded-3xl p-6 text-center space-y-4">
                 <div className="w-16 h-16 mx-auto rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
                   <Camera className="w-8 h-8" />
                 </div>
                 <div>
-                  <h3 className="text-base font-black text-white">Fotografar Folha 1 do Mapa</h3>
+                  <h3 className="text-base font-black text-white">Carregar Folha 1 do Mapa</h3>
                   <p className="text-xs text-zinc-400 mt-1 max-w-xs mx-auto leading-relaxed">
-                    Aponte a câmera para a primeira folha da Ambev/Fadel. Se o mapa tiver mais folhas grampeadas, você poderá adicionar em seguida!
+                    Você pode fotografar a folha física com a câmera ou enviar a foto que recebeu no WhatsApp / Galeria.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-1.5 px-5 py-3 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl shadow-lg"
-                >
-                  <Camera className="w-4 h-4" />
-                  <span>Fotografar Folha 1</span>
-                </button>
+                <div className="grid grid-cols-2 gap-2.5 pt-1 max-w-sm mx-auto">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      dispararVibracao(30);
+                      cameraInputRef.current?.click();
+                    }}
+                    className="flex items-center justify-center gap-1.5 py-3 px-3 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-xs font-bold rounded-xl shadow-lg transition"
+                  >
+                    <Camera className="w-4 h-4" />
+                    <span>Tirar Foto (Câmera)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      dispararVibracao(30);
+                      galeriaInputRef.current?.click();
+                    }}
+                    className="flex items-center justify-center gap-1.5 py-3 px-3 bg-[#202026] hover:bg-[#282830] active:scale-95 text-amber-300 border border-zinc-700 text-xs font-bold rounded-xl shadow-lg transition"
+                  >
+                    <ImageIcon className="w-4 h-4 text-amber-400" />
+                    <span>Foto do WhatsApp</span>
+                  </button>
+                </div>
               </div>
             ) : (
               /* SE JÁ HOUVER FOLHAS FOTOGRAFADAS */
@@ -728,23 +751,37 @@ export function ScannerPromaxModal({
                     </div>
                   ))}
 
-                  {/* CARD PARA ADICIONAR MAIS UMA FOLHA DO MAPA */}
+                  {/* CARD PARA ADICIONAR MAIS UMA FOLHA DO MAPA (CÂMERA OU WHATSAPP) */}
                   {fotosBase64.length < 10 && (
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="rounded-2xl border-2 border-dashed border-amber-500/50 hover:border-amber-400 active:bg-amber-950/30 bg-[#141418] aspect-[3/4] flex flex-col items-center justify-center gap-2 text-center p-3 transition"
-                    >
-                      <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
-                        <Plus className="w-6 h-6 stroke-[3]" />
-                      </div>
+                    <div className="rounded-2xl border-2 border-dashed border-amber-500/50 bg-[#141418] aspect-[3/4] flex flex-col items-center justify-center gap-2 p-3 text-center">
                       <span className="text-xs font-black text-amber-300 leading-tight">
-                        + Fotografar<br />Folha {fotosBase64.length + 1}
+                        + Adicionar Folha {fotosBase64.length + 1}
                       </span>
-                      <span className="text-[10px] text-zinc-500">
-                        Mesmo Mapa
-                      </span>
-                    </button>
+                      <div className="flex flex-col gap-1.5 w-full pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            dispararVibracao(30);
+                            cameraInputRef.current?.click();
+                          }}
+                          className="w-full py-2 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-bold text-[11px] rounded-lg border border-amber-500/30 flex items-center justify-center gap-1 transition active:scale-95"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          <span>Câmera</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            dispararVibracao(30);
+                            galeriaInputRef.current?.click();
+                          }}
+                          className="w-full py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold text-[11px] rounded-lg border border-zinc-700 flex items-center justify-center gap-1 transition active:scale-95"
+                        >
+                          <ImageIcon className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>WhatsApp</span>
+                        </button>
+                      </div>
+                    </div>
                   )}
                 </div>
 
