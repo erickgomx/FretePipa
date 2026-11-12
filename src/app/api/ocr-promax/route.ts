@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenAI, Type } from '@google/genai';
 import { z } from 'zod';
 
-export const maxDuration = 60; // Permite até 60s no Vercel (evita encerramento abrupto em conexões lentas ou folhas múltiplas)
+export const maxDuration = 120; // Permite até 120s no Vercel (evita encerramento abrupto em conexões lentas ou folhas múltiplas)
 export const dynamic = 'force-dynamic';
 
 const OcrRequestSchema = z.object({
@@ -85,96 +85,31 @@ REGRAS DE LEITURA PARA MÚLTIPLAS FOLHAS:
 
     const promptText = 'Analise as imagens da folha Promax anexa e extraia todos os dados de entregas conforme as instruções em formato JSON.';
 
-    // Invoca Gemini Vision priorizando modelos rápidos, estáveis e de baixa latência
+    // Invoca Gemini Vision priorizando gemini-2.0-flash (ultra-rápido, ~2 a 4s) com fallback para 1.5-flash e 3.8-flash
     const modelCandidates = [
-      'gemini-3.8-flash',
       'gemini-2.0-flash',
       'gemini-1.5-flash',
-      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
     ];
-
-    const responseSchema = {
-      type: Type.OBJECT,
-      properties: {
-        numeroMapa: { type: Type.STRING },
-        placaVeiculo: { type: Type.STRING },
-        dataFolha: { type: Type.STRING },
-        pesoTotalFolhaKg: { type: Type.NUMBER },
-        entregas: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              codigoCliente: { type: Type.STRING },
-              nomeCliente: { type: Type.STRING },
-              endereco: { type: Type.STRING },
-              bairro: { type: Type.STRING },
-              pesoKg: { type: Type.NUMBER },
-              temRetornavel: { type: Type.BOOLEAN },
-            },
-            required: ['codigoCliente'],
-          },
-        },
-      },
-      required: ['entregas'],
-    };
 
     let response: any = null;
     let ultimoErro: any = null;
 
     for (const modelName of modelCandidates) {
       try {
-        // Tentativa 1: Structured outputs com thinkingBudget: 0 (ultra-rápido)
-        try {
-          response = await ai.models.generateContent({
-            model: modelName,
-            contents: [
-              {
-                role: 'user',
-                parts: [...inlineParts, { text: promptText }],
-              },
-            ],
-            config: {
-              systemInstruction: systemPrompt,
-              responseMimeType: 'application/json',
-              responseSchema,
-              thinkingConfig: { thinkingBudget: 0 },
+        response = await ai.models.generateContent({
+          model: modelName,
+          contents: [
+            {
+              role: 'user',
+              parts: [...inlineParts, { text: promptText }],
             },
-          });
-        } catch {
-          // Tentativa 2: Sem thinkingConfig (compatível com modelos padrão)
-          try {
-            response = await ai.models.generateContent({
-              model: modelName,
-              contents: [
-                {
-                  role: 'user',
-                  parts: [...inlineParts, { text: promptText }],
-                },
-              ],
-              config: {
-                systemInstruction: systemPrompt,
-                responseMimeType: 'application/json',
-                responseSchema,
-              },
-            });
-          } catch {
-            // Tentativa 3: JSON simples sem schema estrito (máxima tolerância a layouts variáveis)
-            response = await ai.models.generateContent({
-              model: modelName,
-              contents: [
-                {
-                  role: 'user',
-                  parts: [...inlineParts, { text: promptText }],
-                },
-              ],
-              config: {
-                systemInstruction: systemPrompt,
-                responseMimeType: 'application/json',
-              },
-            });
-          }
-        }
+          ],
+          config: {
+            systemInstruction: systemPrompt,
+            responseMimeType: 'application/json',
+          },
+        });
 
         if (response && response.text) {
           break;

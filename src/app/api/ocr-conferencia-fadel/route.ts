@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenAI, Type } from '@google/genai';
 import { z } from 'zod';
 
-export const maxDuration = 60; // Permite até 60s no Vercel para planilhas e relatórios extensos
+export const maxDuration = 120; // Permite até 120s no Vercel para planilhas e relatórios extensos
 export const dynamic = 'force-dynamic';
 
 const ConferenciaFadelRequestSchema = z.object({
@@ -78,97 +78,42 @@ REGRAS DE LEITURA E AUDITORIA MATEMÁTICA:
    - motorista: nome do motorista associado (ex: "DIOGO", "PAULO").
    - valorTotalCentavos: valor em centavos se discriminado na linha.
 3. Se houver mais de uma linha com o mesmo mapa, consolide somando as viagens daquele mesmo mapa.
-4. Ignore cabeçalhos, legendas e assinaturas.`;
+4. Ignore cabeçalhos, legendas e assinaturas.
+5. Retorne APENAS um JSON válido no seguinte formato:
+{
+  "totalViagensPlanilha": 121,
+  "linhas": [
+    { "numeroMapa": "76466", "quantidadeViagens": 4, "data": "06/11", "motorista": "DIOGO" }
+  ]
+}`;
 
     const promptText = 'Analise a imagem da planilha/fechamento da Fadel e extraia todos os mapas com as respectivas viagens lançadas em formato JSON.';
 
-    // Invoca Gemini Vision priorizando modelos rápidos, estáveis e de baixa latência
+    // Invoca Gemini Vision priorizando gemini-2.0-flash (ultra-rápido, ~2 a 4s) com fallback para 1.5-flash e 3.8-flash
     const modelCandidates = [
-      'gemini-3.8-flash',
       'gemini-2.0-flash',
       'gemini-1.5-flash',
-      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
     ];
-
-    const responseSchema = {
-      type: Type.OBJECT,
-      properties: {
-        tituloPlanilha: { type: Type.STRING },
-        totalViagensPlanilha: { type: Type.NUMBER },
-        linhas: {
-          type: Type.ARRAY,
-          items: {
-            type: Type.OBJECT,
-            properties: {
-              numeroMapa: { type: Type.STRING },
-              quantidadeViagens: { type: Type.NUMBER },
-              data: { type: Type.STRING },
-              motorista: { type: Type.STRING },
-              valorTotalCentavos: { type: Type.NUMBER },
-            },
-            required: ['numeroMapa', 'quantidadeViagens'],
-          },
-        },
-      },
-      required: ['linhas'],
-    };
 
     let response: any = null;
     let ultimoErro: any = null;
 
     for (const modelName of modelCandidates) {
       try {
-        // Tentativa 1: Structured outputs com thinkingBudget: 0
-        try {
-          response = await ai.models.generateContent({
-            model: modelName,
-            contents: [
-              {
-                role: 'user',
-                parts: [...inlineParts, { text: promptText }],
-              },
-            ],
-            config: {
-              systemInstruction: systemPrompt,
-              responseMimeType: 'application/json',
-              responseSchema,
-              thinkingConfig: { thinkingBudget: 0 },
+        response = await ai.models.generateContent({
+          model: modelName,
+          contents: [
+            {
+              role: 'user',
+              parts: [...inlineParts, { text: promptText }],
             },
-          });
-        } catch {
-          // Tentativa 2: Sem thinkingConfig
-          try {
-            response = await ai.models.generateContent({
-              model: modelName,
-              contents: [
-                {
-                  role: 'user',
-                  parts: [...inlineParts, { text: promptText }],
-                },
-              ],
-              config: {
-                systemInstruction: systemPrompt,
-                responseMimeType: 'application/json',
-                responseSchema,
-              },
-            });
-          } catch {
-            // Tentativa 3: JSON simples sem schema estrito
-            response = await ai.models.generateContent({
-              model: modelName,
-              contents: [
-                {
-                  role: 'user',
-                  parts: [...inlineParts, { text: promptText }],
-                },
-              ],
-              config: {
-                systemInstruction: systemPrompt,
-                responseMimeType: 'application/json',
-              },
-            });
-          }
-        }
+          ],
+          config: {
+            systemInstruction: systemPrompt,
+            responseMimeType: 'application/json',
+          },
+        });
 
         if (response && response.text) {
           break;

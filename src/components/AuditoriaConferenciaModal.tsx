@@ -129,7 +129,7 @@ export function AuditoriaConferenciaModal({
       const fotoBase64 = await comprimirImagem(files[0]);
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 60000);
+      const timeoutId = setTimeout(() => controller.abort(), 120000); // 120s estendidos para relatórios densos
 
       const res = await fetch('/api/ocr-conferencia-fadel', {
         method: 'POST',
@@ -259,7 +259,11 @@ export function AuditoriaConferenciaModal({
       }
     } catch (err: any) {
       console.error('Erro ao ler planilha Fadel:', err);
-      setErroConferencia(err.message || 'Falha ao processar foto da planilha Fadel.');
+      if (err.name === 'AbortError' || String(err?.message || '').toLowerCase().includes('aborted')) {
+        setErroConferencia('O tempo de conexão com a IA excedeu o limite. A internet pode ter oscilado ou a imagem é muito densa. Tente novamente ou aproxime a câmera.');
+      } else {
+        setErroConferencia(err.message || 'Falha ao processar foto da planilha Fadel.');
+      }
     } finally {
       clearInterval(timer);
       setIsLendoPlanilha(false);
