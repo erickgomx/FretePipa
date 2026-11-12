@@ -87,12 +87,10 @@ REGRAS DE LEITURA PARA MÚLTIPLAS FOLHAS:
 
     // Invoca Gemini Vision priorizando modelos rápidos, estáveis e de baixa latência
     const modelCandidates = [
+      'gemini-3.8-flash',
       'gemini-2.0-flash',
       'gemini-1.5-flash',
-      'gemini-2.5-flash',
-      'gemini-3.8-flash',
       'gemini-3.5-flash-lite',
-      'gemini-2.5-flash-lite',
     ];
 
     const responseSchema = {

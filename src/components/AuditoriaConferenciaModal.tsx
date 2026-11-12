@@ -6,6 +6,7 @@ import { db } from '@/db/localDb';
 import { comprimirImagem } from '@/components/ScannerPromaxModal';
 import {
   gerarTextoContestacaoMapa,
+  gerarTextoMapaFaltanteFadel,
   copiarParaAreaDeTransferencia,
   abrirNoWhatsApp,
 } from '@/services/whatsappExporter';
@@ -22,6 +23,9 @@ import {
   Image as ImageIcon,
   Sparkles,
   FileSpreadsheet,
+  Plus,
+  HelpCircle,
+  Filter,
 } from 'lucide-react';
 
 interface AuditoriaConferenciaModalProps {
@@ -31,20 +35,32 @@ interface AuditoriaConferenciaModalProps {
   aoFechar: () => void;
 }
 
+interface ConferenciaMapa {
+  conferido: boolean;
+  presenteNaFadel: boolean;
+  viagensFadel: number;
+}
+
+interface MapaExtraFadel {
+  numeroMapa: string;
+  quantidadeViagens: number;
+  data?: string;
+  motorista?: string;
+}
+
 export function AuditoriaConferenciaModal({
   quinzena,
   mapas,
   mapaPreSelecionado,
   aoFechar,
 }: AuditoriaConferenciaModalProps) {
-  // Estado local de conferência por mapa: { [mapaId]: { conferido: boolean, viagensFadel: number } }
-  const [conferencias, setConferencias] = useState<
-    Record<string, { conferido: boolean; viagensFadel: number }>
-  >(() => {
-    const inicial: Record<string, { conferido: boolean; viagensFadel: number }> = {};
+  // Estado local de conferência por mapa
+  const [conferencias, setConferencias] = useState<Record<string, ConferenciaMapa>>(() => {
+    const inicial: Record<string, ConferenciaMapa> = {};
     mapas.forEach(m => {
       inicial[m.id] = {
         conferido: false,
+        presenteNaFadel: true,
         viagensFadel: m.quantidadeViagens,
       };
     });
@@ -60,6 +76,10 @@ export function AuditoriaConferenciaModal({
   const [statusLendoPlanilha, setStatusLendoPlanilha] = useState<string>('Iniciando...');
   const [sucessoConferenciaMsg, setSucessoConferenciaMsg] = useState<string | null>(null);
   const [erroConferencia, setErroConferencia] = useState<string | null>(null);
+  const [foiAuditadoComIa, setFoiAuditadoComIa] = useState<boolean>(false);
+  const [totalDeclaradoFadel, setTotalDeclaradoFadel] = useState<number | null>(null);
+  const [mapasExtrasFadel, setMapasExtrasFadel] = useState<MapaExtraFadel[]>([]);
+  const [filtroVisual, setFiltroVisual] = useState<'todos' | 'problemas' | 'faltando' | 'conferidos'>('todos');
 
   const fadelCameraInputRef = useRef<HTMLInputElement>(null);
   const fadelGaleriaInputRef = useRef<HTMLInputElement>(null);
@@ -95,7 +115,7 @@ export function AuditoriaConferenciaModal({
           setStatusLendoPlanilha('Transmitindo para a IA de Visão...');
           setProgressoLendoPlanilha(Math.min(60, 30 + (novo - 3) * 7));
         } else {
-          setStatusLendoPlanilha('Decodificando mapas e viagens da Fadel...');
+          setStatusLendoPlanilha('Auditando mapas, viagens e total geral da Fadel...');
           setProgressoLendoPlanilha(prevProg => Math.min(95, prevProg + 1));
         }
         return novo;
@@ -133,46 +153,108 @@ export function AuditoriaConferenciaModal({
         throw new Error('Nenhuma linha de mapa identificada na foto enviada. Verifique o enquadramento.');
       }
 
-      let encontradosCount = 0;
-      let divergenciasCount = 0;
+      // 1. Extrai o total geral declarado no rodapé/cabeçalho da planilha se lido
+      const totalDeclarado = typeof json.dados?.totalViagensPlanilha === 'number'
+        ? json.dados.totalViagensPlanilha
+        : (typeof json.dados?.totalViagensGeral === 'number' ? json.dados.totalViagensGeral : null);
+      setTotalDeclaradoFadel(totalDeclarado);
 
-      setConferencias(prev => {
-        const atualizado = { ...prev };
-        for (const linha of linhas) {
-          const numLimpo = String(linha.numeroMapa || '').trim();
-          if (!numLimpo) continue;
+      // 2. Agrupa e consolida linhas da Fadel por número (somente dígitos)
+      const fadelMapasConsolidados = new Map<string, { quantidadeViagens: number; data?: string; motorista?: string; numeroOriginal: string }>();
+      for (const linha of linhas) {
+        const digitos = String(linha.numeroMapa || '').replace(/\D/g, '');
+        if (!digitos) continue;
+        const viagens = Math.max(0, parseInt(String(linha.quantidadeViagens), 10) || 0);
+        const existente = fadelMapasConsolidados.get(digitos);
+        if (existente) {
+          existente.quantidadeViagens += viagens;
+        } else {
+          fadelMapasConsolidados.set(digitos, {
+            quantidadeViagens: viagens,
+            data: linha.data,
+            motorista: linha.motorista,
+            numeroOriginal: String(linha.numeroMapa),
+          });
+        }
+      }
 
-          // Procura mapa com correspondência exata ou parcial
-          const mapa = mapas.find(m =>
-            m.numeroMapa.trim() === numLimpo ||
-            m.numeroMapa.includes(numLimpo) ||
-            numLimpo.includes(m.numeroMapa.trim())
-          );
+      // 3. Cruza com os mapas do nosso App:
+      const mapasUsadosFadel = new Set<string>();
+      let conferidosExatos = 0;
+      let divergentesCount = 0;
+      let faltouFadelCount = 0;
 
-          if (mapa) {
-            encontradosCount++;
-            const fadelViagens = Number(linha.quantidadeViagens) || 0;
-            const confExato = fadelViagens === mapa.quantidadeViagens;
-            if (!confExato) divergenciasCount++;
+      const novoConferencias: Record<string, ConferenciaMapa> = {};
 
-            atualizado[mapa.id] = {
-              conferido: confExato,
-              viagensFadel: fadelViagens,
-            };
+      mapas.forEach(mapa => {
+        const digitosMapa = mapa.numeroMapa.replace(/\D/g, '');
+        // Procura correspondência por dígitos exatos ou contenção limpa
+        let fadelItem = fadelMapasConsolidados.get(digitosMapa);
+        let digitoEncontrado = digitosMapa;
+
+        if (!fadelItem) {
+          // Fallback de busca se houver zeros à esquerda
+          for (const [key, val] of fadelMapasConsolidados.entries()) {
+            if (key === digitosMapa || key.endsWith(digitosMapa) || digitosMapa.endsWith(key)) {
+              fadelItem = val;
+              digitoEncontrado = key;
+              break;
+            }
           }
         }
-        return atualizado;
+
+        if (fadelItem) {
+          mapasUsadosFadel.add(digitoEncontrado);
+          const confExato = fadelItem.quantidadeViagens === mapa.quantidadeViagens;
+          if (confExato) {
+            conferidosExatos++;
+          } else {
+            divergentesCount++;
+          }
+          novoConferencias[mapa.id] = {
+            conferido: confExato,
+            presenteNaFadel: true,
+            viagensFadel: fadelItem.quantidadeViagens,
+          };
+        } else {
+          // O MAPA DO APP NÃO CONSTA NA PLANILHA DA FADEL!
+          faltouFadelCount++;
+          novoConferencias[mapa.id] = {
+            conferido: false,
+            presenteNaFadel: false,
+            viagensFadel: 0, // Fadel não contabilizou nenhuma viagem
+          };
+        }
       });
+
+      // 4. Mapas que a Fadel listou mas NÃO estão cadastrados no App
+      const extras: MapaExtraFadel[] = [];
+      fadelMapasConsolidados.forEach((val, digitos) => {
+        if (!mapasUsadosFadel.has(digitos)) {
+          extras.push({
+            numeroMapa: val.numeroOriginal || digitos,
+            quantidadeViagens: val.quantidadeViagens,
+            data: val.data,
+            motorista: val.motorista,
+          });
+        }
+      });
+
+      setConferencias(novoConferencias);
+      setMapasExtrasFadel(extras);
+      setFoiAuditadoComIa(true);
 
       setProgressoLendoPlanilha(100);
       setStatusLendoPlanilha('Concluído!');
-      if (divergenciasCount > 0) {
+
+      const totalProblemas = divergentesCount + faltouFadelCount;
+      if (totalProblemas > 0) {
         setSucessoConferenciaMsg(
-          `Planilha lida! ${encontradosCount} mapas localizados com ${divergenciasCount} divergência(s) encontrada(s).`
+          `Conferência realizada! ${conferidosExatos} mapas batem 100%, ${divergentesCount} com divergência e ${faltouFadelCount} faltando na planilha da Fadel.`
         );
       } else {
         setSucessoConferenciaMsg(
-          `Perfeito! ${encontradosCount} mapas localizados e 100% batendo com o app!`
+          `Perfeito! Todos os ${mapas.length} mapas foram localizados e estão 100% conciliados com a Fadel!`
         );
       }
     } catch (err: any) {
@@ -203,15 +285,18 @@ export function AuditoriaConferenciaModal({
       ...prev,
       [mapaId]: {
         ...prev[mapaId],
+        presenteNaFadel: true,
         viagensFadel: isNaN(num) ? 0 : num,
+        conferido: (isNaN(num) ? 0 : num) === mapas.find(m => m.id === mapaId)?.quantidadeViagens,
       },
     }));
   };
 
-  const handleCopiarContestacao = async (mapa: MapaEntrega) => {
+  const handleCopiarContestacao = async (mapa: MapaEntrega, fadelViagens: number, faltou: boolean) => {
     dispararVibracao(40);
-    const viagensFadel = conferencias[mapa.id]?.viagensFadel ?? mapa.quantidadeViagens;
-    const texto = gerarTextoContestacaoMapa(mapa, viagensFadel);
+    const texto = faltou
+      ? gerarTextoMapaFaltanteFadel(mapa)
+      : gerarTextoContestacaoMapa(mapa, fadelViagens);
     const sucesso = await copiarParaAreaDeTransferencia(texto);
     if (sucesso) {
       setCopiadoId(mapa.id);
@@ -219,26 +304,61 @@ export function AuditoriaConferenciaModal({
     }
   };
 
-  const handleEnviarWhatsAppContestacao = (mapa: MapaEntrega) => {
+  const handleEnviarWhatsAppContestacao = (mapa: MapaEntrega, fadelViagens: number, faltou: boolean) => {
     dispararVibracao(40);
-    const viagensFadel = conferencias[mapa.id]?.viagensFadel ?? mapa.quantidadeViagens;
-    const texto = gerarTextoContestacaoMapa(mapa, viagensFadel);
+    const texto = faltou
+      ? gerarTextoMapaFaltanteFadel(mapa)
+      : gerarTextoContestacaoMapa(mapa, fadelViagens);
     abrirNoWhatsApp(texto);
   };
 
-  // Cálculos do resumo de auditoria
+  // Cálculos consolidados da auditoria
   const totalViagensReal = mapas.reduce((acc, m) => acc + m.quantidadeViagens, 0);
-  const totalViagensFadel = mapas.reduce((acc, m) => {
-    const info = conferencias[m.id];
-    return acc + (info ? info.viagensFadel : m.quantidadeViagens);
-  }, 0);
 
-  const diferencaViagens = totalViagensReal - totalViagensFadel;
+  // Soma das viagens dos mapas auditados
+  const somaViagensFadelMapeadas = mapas.reduce((acc, m) => {
+    const info = conferencias[m.id];
+    return acc + (info ? info.viagensFadel : 0);
+  }, 0);
+  const somaExtras = mapasExtrasFadel.reduce((acc, m) => acc + m.quantidadeViagens, 0);
+  const totalCalculadoFadel = somaViagensFadelMapeadas + somaExtras;
+
+  // Se a IA leu o total geral declarado do rodapé da planilha (ex: 121), utiliza ele
+  const totalViagensFadel = totalDeclaradoFadel !== null ? totalDeclaradoFadel : totalCalculadoFadel;
+
+  // Diferença: positiva (+) se a Fadel pagou a mais, negativa (-) se a Fadel pagou a menos
+  const diferencaViagens = totalViagensFadel - totalViagensReal;
   const diferencaCentavos = diferencaViagens * 5250;
+
+  // Contagens para os filtros
+  const qtdFaltandoNaFadel = mapas.filter(m => conferencias[m.id] && !conferencias[m.id].presenteNaFadel).length;
+  const qtdDivergentes = mapas.filter(
+    m => conferencias[m.id]?.presenteNaFadel && conferencias[m.id].viagensFadel !== m.quantidadeViagens
+  ).length;
+  const qtdConferidos = mapas.filter(
+    m => conferencias[m.id]?.presenteNaFadel && conferencias[m.id].viagensFadel === m.quantidadeViagens
+  ).length;
+  const qtdProblemas = qtdFaltandoNaFadel + qtdDivergentes;
+
+  // Mapas filtrados pela aba selecionada
+  const mapasFiltrados = mapas.filter(m => {
+    const conf = conferencias[m.id];
+    if (!conf) return true;
+    if (filtroVisual === 'problemas') {
+      return !conf.presenteNaFadel || conf.viagensFadel !== m.quantidadeViagens;
+    }
+    if (filtroVisual === 'faltando') {
+      return !conf.presenteNaFadel;
+    }
+    if (filtroVisual === 'conferidos') {
+      return conf.presenteNaFadel && conf.viagensFadel === m.quantidadeViagens;
+    }
+    return true;
+  });
 
   return (
     <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150">
-      <div className="bg-[#18181B] border border-[#27272A] w-full max-w-lg rounded-t-3xl sm:rounded-3xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+      <div className="bg-[#18181B] border border-[#27272A] w-full max-w-lg rounded-t-3xl sm:rounded-3xl max-h-[94vh] flex flex-col shadow-2xl overflow-hidden">
         {/* CABEÇALHO */}
         <div className="bg-[#202025] px-4 py-3.5 border-b border-[#2B2B30] flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -294,13 +414,9 @@ export function AuditoriaConferenciaModal({
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-amber-400 animate-spin" />
-                  <span className="text-xs font-bold text-white">
-                    Lendo Planilha da Fadel com IA...
-                  </span>
+                  <span className="text-xs font-bold text-white">Auditando Planilha Fadel</span>
                 </div>
-                <span className="text-xs font-mono font-bold text-amber-400 bg-amber-950/80 px-2 py-0.5 rounded border border-amber-800">
-                  ⏱️ {segundosLendoPlanilha}s
-                </span>
+                <span className="text-xs font-mono font-bold text-amber-400">⏱️ {segundosLendoPlanilha}s</span>
               </div>
               <div className="w-full bg-zinc-900 h-2 rounded-full overflow-hidden border border-zinc-800">
                 <div
@@ -356,167 +472,329 @@ export function AuditoriaConferenciaModal({
           )}
         </div>
 
-        {/* RESUMO DE AUDITORIA COMPARATIVO */}
-        <div className="bg-[#121215] p-3.5 border-b border-[#27272A] grid grid-cols-3 gap-2 text-center">
-          <div className="bg-zinc-900/80 border border-zinc-800 p-2 rounded-xl">
-            <span className="block text-[10px] text-zinc-400 font-bold uppercase">Real (App)</span>
-            <span className="text-base font-black text-emerald-400 font-mono">
-              {totalViagensReal} v
-            </span>
+        {/* RESUMO DE AUDITORIA COMPARATIVO (CONFERÊNCIA OFICIAL) */}
+        <div className="bg-[#121215] p-3.5 border-b border-[#27272A] space-y-2.5">
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div className="bg-zinc-900/80 border border-zinc-800 p-2 rounded-xl">
+              <span className="block text-[10px] text-zinc-400 font-bold uppercase">Real (App)</span>
+              <span className="text-base font-black text-emerald-400 font-mono">
+                {totalViagensReal} v
+              </span>
+              <span className="block text-[10px] text-zinc-500 font-mono">{formatarMoeda(totalViagensReal * 5250)}</span>
+            </div>
+
+            <div className="bg-zinc-900/80 border border-zinc-800 p-2 rounded-xl">
+              <span className="block text-[10px] text-zinc-400 font-bold uppercase">Planilha Fadel</span>
+              <span className="text-base font-black text-white font-mono">
+                {totalViagensFadel} v
+              </span>
+              <span className="block text-[10px] text-zinc-500 font-mono">{formatarMoeda(totalViagensFadel * 5250)}</span>
+            </div>
+
+            <div
+              className={`border p-2 rounded-xl ${
+                diferencaViagens < 0
+                  ? 'bg-rose-950/50 border-rose-700 text-rose-300'
+                  : diferencaViagens > 0
+                  ? 'bg-blue-950/50 border-blue-700 text-blue-300'
+                  : 'bg-emerald-950/40 border-emerald-800 text-emerald-300'
+              }`}
+            >
+              <span className="block text-[10px] font-bold uppercase">Divergência</span>
+              <span className="text-base font-black font-mono">
+                {diferencaViagens === 0 ? 'OK' : diferencaViagens > 0 ? `+${diferencaViagens} v` : `${diferencaViagens} v`}
+              </span>
+              <span className="block text-[10px] font-mono">
+                {diferencaViagens === 0 ? '0,00' : formatarMoeda(Math.abs(diferencaCentavos))}
+              </span>
+            </div>
           </div>
 
-          <div className="bg-zinc-900/80 border border-zinc-800 p-2 rounded-xl">
-            <span className="block text-[10px] text-zinc-400 font-bold uppercase">Planilha Fadel</span>
-            <span className="text-base font-black text-white font-mono">
-              {totalViagensFadel} v
-            </span>
-          </div>
+          {/* Destaque das divergências / mapas faltantes */}
+          {diferencaViagens < 0 && (
+            <div className="bg-rose-950/40 border border-rose-800/80 p-2.5 rounded-xl text-xs text-rose-200 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <span className="font-bold block text-rose-300">
+                  Divergência: Fadel pagou {Math.abs(diferencaViagens)} viagens a menos ({formatarMoeda(Math.abs(diferencaCentavos))})
+                </span>
+                <span className="text-[11px] text-rose-200/90 block">
+                  {qtdFaltandoNaFadel > 0 && `${qtdFaltandoNaFadel} mapa(s) faltaram na planilha. `}
+                  {qtdDivergentes > 0 && `${qtdDivergentes} mapa(s) com quantidade alterada. `}
+                  Use os botões de contestação abaixo para enviar ao encarregado.
+                </span>
+              </div>
+            </div>
+          )}
 
-          <div
-            className={`border p-2 rounded-xl ${
-              diferencaViagens > 0
-                ? 'bg-rose-950/40 border-rose-800 text-rose-300'
-                : 'bg-emerald-950/40 border-emerald-800 text-emerald-300'
-            }`}
-          >
-            <span className="block text-[10px] font-bold uppercase">Divergência</span>
-            <span className="text-base font-black font-mono">
-              {diferencaViagens > 0 ? `-${diferencaViagens} v` : 'OK'}
-            </span>
+          {diferencaViagens > 0 && (
+            <div className="bg-blue-950/40 border border-blue-800/80 p-2.5 rounded-xl text-xs text-blue-200 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-blue-400 shrink-0" />
+              <span>
+                A Fadel lançou <strong>+{diferencaViagens} viagens a mais</strong> que o App ({formatarMoeda(diferencaCentavos)}).
+              </span>
+            </div>
+          )}
+
+          {/* ABAS DE FILTRO RÁPIDO */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pt-1 no-scrollbar text-xs">
+            <button
+              type="button"
+              onClick={() => setFiltroVisual('todos')}
+              className={`px-3 py-1.5 rounded-lg font-bold shrink-0 transition ${
+                filtroVisual === 'todos'
+                  ? 'bg-zinc-200 text-black'
+                  : 'bg-zinc-800 text-zinc-400 hover:text-white'
+              }`}
+            >
+              Todos ({mapas.length})
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setFiltroVisual('problemas')}
+              className={`px-3 py-1.5 rounded-lg font-bold shrink-0 transition flex items-center gap-1 ${
+                filtroVisual === 'problemas'
+                  ? 'bg-rose-600 text-white'
+                  : qtdProblemas > 0
+                  ? 'bg-rose-950/60 border border-rose-800 text-rose-300 hover:bg-rose-900/60'
+                  : 'bg-zinc-800 text-zinc-400 hover:text-white'
+              }`}
+            >
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>Divergentes / Faltando ({qtdProblemas})</span>
+            </button>
+
+            {qtdFaltandoNaFadel > 0 && (
+              <button
+                type="button"
+                onClick={() => setFiltroVisual('faltando')}
+                className={`px-3 py-1.5 rounded-lg font-bold shrink-0 transition ${
+                  filtroVisual === 'faltando'
+                    ? 'bg-amber-600 text-black'
+                    : 'bg-amber-950/60 border border-amber-800 text-amber-300 hover:bg-amber-900/60'
+                }`}
+              >
+                Faltou na Fadel ({qtdFaltandoNaFadel})
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setFiltroVisual('conferidos')}
+              className={`px-3 py-1.5 rounded-lg font-bold shrink-0 transition ${
+                filtroVisual === 'conferidos'
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-zinc-800 text-zinc-400 hover:text-white'
+              }`}
+            >
+              Conferidos 100% ({qtdConferidos})
+            </button>
           </div>
         </div>
 
-        {diferencaViagens > 0 && (
-          <div className="bg-amber-950/50 border-b border-amber-800/60 px-4 py-2 text-xs text-amber-300 flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-            <span>
-              Atenção: A Fadel lançou <strong>{diferencaViagens} viagens a menos</strong> (
-              {formatarMoeda(diferencaCentavos)}). Use os botões abaixo para contestar com comprovação dos clientes.
-            </span>
-          </div>
-        )}
-
         {/* LISTA DE MAPAS PARA CONFERÊNCIA */}
         <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
-          {mapas.map(mapa => {
-            const conf = conferencias[mapa.id] || { conferido: false, viagensFadel: mapa.quantidadeViagens };
-            const temDivergencia = conf.viagensFadel < mapa.quantidadeViagens;
-            const ehPreSelecionado = mapaPreSelecionado?.id === mapa.id;
-
-            return (
-              <div
-                key={mapa.id}
-                className={`p-3 rounded-2xl border transition ${
-                  temDivergencia
-                    ? 'bg-rose-950/20 border-rose-800/80'
-                    : conf.conferido
-                    ? 'bg-emerald-950/20 border-emerald-800/60'
-                    : ehPreSelecionado
-                    ? 'bg-zinc-800/60 border-amber-500'
-                    : 'bg-[#151518] border-zinc-800'
-                }`}
-              >
-                {/* Linha Topo: Checkbox + Identificação */}
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <label className="flex items-center gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={conf.conferido}
-                      onChange={() => handleToggleConferido(mapa.id)}
-                      className="w-5 h-5 rounded text-emerald-600 bg-zinc-900 border-zinc-700 focus:ring-emerald-500"
-                    />
+          {/* AVISO DE MAPAS EXTRAS NA PLANILHA FADEL */}
+          {mapasExtrasFadel.length > 0 && (
+            <div className="bg-[#121215] border border-blue-900/80 rounded-2xl p-3 space-y-2 animate-in fade-in">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-blue-300 flex items-center gap-1.5">
+                  <FileSpreadsheet className="w-4 h-4 text-blue-400" />
+                  <span>Mapas na Planilha Fadel não encontrados no App ({mapasExtrasFadel.length})</span>
+                </span>
+                <span className="text-[10px] bg-blue-950 text-blue-300 border border-blue-800 px-2 py-0.5 rounded-md font-mono">
+                  {somaExtras} viagens
+                </span>
+              </div>
+              <div className="space-y-1.5">
+                {mapasExtrasFadel.map((extra, idx) => (
+                  <div
+                    key={idx}
+                    className="p-2 bg-[#18181D] border border-zinc-800 rounded-xl flex items-center justify-between text-xs"
+                  >
                     <div>
-                      <span className="text-sm font-black text-white">MAPA {mapa.numeroMapa}</span>
-                      <span className="text-xs text-zinc-400 ml-2">
-                        {mapa.motorista} • {mapa.dataOperacao}
+                      <span className="font-bold text-white">MAPA {extra.numeroMapa}</span>
+                      <span className="text-[11px] text-zinc-400 ml-2">
+                        {extra.motorista || 'Motorista'} {extra.data ? `• ${extra.data}` : ''}
                       </span>
                     </div>
-                  </label>
-
-                  {temDivergencia ? (
-                    <span className="text-[11px] font-bold text-rose-400 bg-rose-950/60 border border-rose-800 px-2 py-0.5 rounded-lg flex items-center gap-1">
-                      <AlertTriangle className="w-3 h-3" />
-                      Divergente (-{mapa.quantidadeViagens - conf.viagensFadel}v)
-                    </span>
-                  ) : conf.conferido ? (
-                    <span className="text-[11px] font-bold text-emerald-400 bg-emerald-950/60 border border-emerald-800 px-2 py-0.5 rounded-lg flex items-center gap-1">
-                      <CheckCircle2 className="w-3 h-3" />
-                      Conferido
-                    </span>
-                  ) : null}
-                </div>
-
-                {/* Linha Comparativa: Viagens Reais vs Viagens Fadel */}
-                <div className="grid grid-cols-2 gap-2 bg-[#101013] p-2.5 rounded-xl border border-zinc-800 text-xs">
-                  <div>
-                    <span className="block text-[10px] text-zinc-500 uppercase font-semibold">
-                      Real Realizado (App)
-                    </span>
-                    <span className="font-bold text-emerald-400 text-sm font-mono">
-                      {mapa.quantidadeViagens} viagens ({formatarMoeda(mapa.valorTotalCentavos)})
+                    <span className="font-mono font-bold text-blue-400 bg-blue-950/80 px-2 py-0.5 rounded-lg border border-blue-800">
+                      +{extra.quantidadeViagens} viagens
                     </span>
                   </div>
-
-                  <div>
-                    <label className="block text-[10px] text-zinc-400 uppercase font-semibold mb-0.5">
-                      Na Planilha Fadel:
-                    </label>
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      min={0}
-                      max={50}
-                      value={conf.viagensFadel}
-                      onChange={e => handleAlterarViagensFadel(mapa.id, e.target.value)}
-                      className="w-full bg-[#18181B] border border-zinc-700 rounded-lg px-2 py-1 text-sm font-mono font-bold text-white focus:outline-none focus:border-amber-400"
-                    />
-                  </div>
-                </div>
-
-                {/* Lista dos códigos auditados */}
-                <div className="mt-2 text-[11px] text-zinc-400">
-                  <span className="font-medium text-zinc-300">
-                    {mapa.codigosClientes?.length || 0} clientes atendidos:{' '}
-                  </span>
-                  <span className="font-mono text-zinc-400">
-                    {mapa.codigosClientes?.join(', ') || 'Nenhum'}
-                  </span>
-                </div>
-
-                {/* Botões de Contestação se houver divergência */}
-                {temDivergencia && (
-                  <div className="mt-2.5 pt-2 border-t border-rose-900/40 flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleEnviarWhatsAppContestacao(mapa)}
-                      className="flex-1 min-h-[42px] bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 transition"
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      <span>Contestar no WhatsApp</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleCopiarContestacao(mapa)}
-                      className="px-3 min-h-[42px] bg-zinc-800 hover:bg-zinc-700 active:bg-zinc-600 text-zinc-200 text-xs font-bold rounded-xl flex items-center justify-center gap-1 transition"
-                    >
-                      {copiadoId === mapa.id ? (
-                        <>
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                          <span className="text-emerald-400">Copiado!</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" />
-                          <span>Copiar</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                )}
+                ))}
               </div>
-            );
-          })}
+            </div>
+          )}
+
+          {mapasFiltrados.length === 0 ? (
+            <div className="py-12 text-center text-zinc-500 text-xs">
+              Nenhum mapa encontrado neste filtro.
+            </div>
+          ) : (
+            mapasFiltrados.map(mapa => {
+              const conf = conferencias[mapa.id] || {
+                conferido: false,
+                presenteNaFadel: true,
+                viagensFadel: mapa.quantidadeViagens,
+              };
+
+              const faltouNaFadel = !conf.presenteNaFadel;
+              const diferencaMapa = conf.viagensFadel - mapa.quantidadeViagens;
+              const temDivergencia = diferencaMapa !== 0 || faltouNaFadel;
+              const ehPreSelecionado = mapaPreSelecionado?.id === mapa.id;
+
+              return (
+                <div
+                  key={mapa.id}
+                  className={`p-3 rounded-2xl border transition ${
+                    faltouNaFadel
+                      ? 'bg-rose-950/30 border-rose-700 shadow-sm shadow-rose-950/50'
+                      : temDivergencia
+                      ? diferencaMapa < 0
+                        ? 'bg-rose-950/20 border-rose-800/80'
+                        : 'bg-blue-950/20 border-blue-800/80'
+                      : conf.conferido
+                      ? 'bg-emerald-950/20 border-emerald-800/60'
+                      : ehPreSelecionado
+                      ? 'bg-zinc-800/60 border-amber-500'
+                      : 'bg-[#151518] border-zinc-800'
+                  }`}
+                >
+                  {/* Linha Topo: Checkbox + Identificação + Badges */}
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <label className="flex items-center gap-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={conf.conferido}
+                        onChange={() => handleToggleConferido(mapa.id)}
+                        className="w-5 h-5 rounded text-emerald-600 bg-zinc-900 border-zinc-700 focus:ring-emerald-500"
+                      />
+                      <div>
+                        <span className="text-sm font-black text-white">MAPA {mapa.numeroMapa}</span>
+                        <span className="text-xs text-zinc-400 ml-2">
+                          {mapa.motorista} • {mapa.dataOperacao}
+                        </span>
+                      </div>
+                    </label>
+
+                    {faltouNaFadel ? (
+                      <span className="text-[11px] font-black text-rose-300 bg-rose-950 border border-rose-700 px-2 py-0.5 rounded-lg flex items-center gap-1 shadow-sm">
+                        <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                        <span>FALTOU NA FADEL (-{mapa.quantidadeViagens}v)</span>
+                      </span>
+                    ) : temDivergencia ? (
+                      diferencaMapa < 0 ? (
+                        <span className="text-[11px] font-bold text-rose-400 bg-rose-950/80 border border-rose-800 px-2 py-0.5 rounded-lg flex items-center gap-1">
+                          <AlertTriangle className="w-3 h-3" />
+                          <span>Divergente ({diferencaMapa}v)</span>
+                        </span>
+                      ) : (
+                        <span className="text-[11px] font-bold text-blue-300 bg-blue-950/80 border border-blue-800 px-2 py-0.5 rounded-lg flex items-center gap-1">
+                          <CheckCircle2 className="w-3 h-3 text-blue-400" />
+                          <span>Fadel +{diferencaMapa}v</span>
+                        </span>
+                      )
+                    ) : conf.conferido ? (
+                      <span className="text-[11px] font-bold text-emerald-400 bg-emerald-950/60 border border-emerald-800 px-2 py-0.5 rounded-lg flex items-center gap-1">
+                        <CheckCircle2 className="w-3 h-3" />
+                        <span>Conferido</span>
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {/* Alerta de mapa faltante na planilha */}
+                  {faltouNaFadel && (
+                    <div className="mb-2 p-2 bg-rose-950/60 border border-rose-800 rounded-xl text-[11px] text-rose-200">
+                      🚨 <strong>Atenção:</strong> Este mapa foi realizado no transbordo mas <strong>NÃO CONSTA</strong> na planilha de fechamento da Fadel.
+                    </div>
+                  )}
+
+                  {/* Linha Comparativa: Viagens Reais vs Viagens Fadel */}
+                  <div className="grid grid-cols-2 gap-2 bg-[#101013] p-2.5 rounded-xl border border-zinc-800 text-xs">
+                    <div>
+                      <span className="block text-[10px] text-zinc-500 uppercase font-semibold">
+                        Real Realizado (App)
+                      </span>
+                      <span className="font-bold text-emerald-400 text-sm font-mono">
+                        {mapa.quantidadeViagens} viagens ({formatarMoeda(mapa.valorTotalCentavos)})
+                      </span>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] text-zinc-400 uppercase font-semibold mb-0.5">
+                        Na Planilha Fadel:
+                      </label>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        max={50}
+                        value={conf.viagensFadel}
+                        onChange={e => handleAlterarViagensFadel(mapa.id, e.target.value)}
+                        className={`w-full bg-[#18181B] border rounded-lg px-2 py-1 text-sm font-mono font-bold focus:outline-none ${
+                          faltouNaFadel
+                            ? 'border-rose-700 text-rose-400'
+                            : temDivergencia
+                            ? 'border-amber-500 text-amber-300'
+                            : 'border-zinc-700 text-white focus:border-amber-400'
+                        }`}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Lista dos clientes auditados */}
+                  <div className="mt-2 text-[11px] text-zinc-400">
+                    <span className="font-medium text-zinc-300">
+                      {mapa.codigosClientes?.length || 0} clientes atendidos:{' '}
+                    </span>
+                    <span className="font-mono text-zinc-400">
+                      {mapa.codigosClientes?.join(', ') || 'Nenhum'}
+                    </span>
+                  </div>
+
+                  {/* Botões de Ação para Contestação */}
+                  {temDivergencia && (
+                    <div className="mt-2.5 pt-2 border-t border-rose-900/40 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleEnviarWhatsAppContestacao(mapa, conf.viagensFadel, faltouNaFadel)}
+                        className={`flex-1 min-h-[42px] text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 transition ${
+                          faltouNaFadel
+                            ? 'bg-rose-600 hover:bg-rose-500 active:bg-rose-700'
+                            : 'bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700'
+                        }`}
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>
+                          {faltouNaFadel ? 'Cobrar Mapa Faltante no WhatsApp' : 'Contestar Divergência no WhatsApp'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleCopiarContestacao(mapa, conf.viagensFadel, faltouNaFadel)}
+                        className="px-3 min-h-[42px] bg-zinc-800 hover:bg-zinc-700 active:bg-zinc-600 text-zinc-200 text-xs font-bold rounded-xl flex items-center justify-center gap-1 transition"
+                      >
+                        {copiadoId === mapa.id ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                            <span className="text-emerald-400">Copiado!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Copiar</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
         </div>
 
         {/* RODAPÉ DO MODAL */}

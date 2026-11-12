@@ -67,37 +67,34 @@ export async function POST(req: NextRequest) {
     });
 
     const systemPrompt = `Você é um auditor financeiro e perito em conferência de fretes da Fadel Transportes / Ambev (operação de transbordo Praia da Pipa).
-Sua missão é ler com precisão absoluta a foto, foto de tela de computador ou captura de WhatsApp da PLANILHA DE CONTROLE DE VIAGENS / FECHAMENTO quinzenal enviada pela Fadel e extrair a lista de mapas e viagens lançadas.
+Sua missão é ler com precisão matemática absoluta a foto da PLANILHA DE CONTROLE DE VIAGENS / FECHAMENTO quinzenal enviada pela Fadel e extrair a lista de mapas e viagens lançadas.
 
-REGRAS DE EXTRAÇÃO:
-1. Para cada linha de mapa listada na planilha:
-   - numeroMapa: número do mapa ou remessa (ex: "76466", "76467", "76210", etc.). Remova pontuações desnecessárias.
-   - quantidadeViagens: número de viagens apuradas/lançadas pela Fadel para aquele mapa (ex: 8, 6, 5, 4, 3, etc.).
-   - data: data do mapa/viagem se visível (ex: "2026-11-06", "06/11", etc.).
-   - motorista: nome do motorista associado ao mapa, se visível (ex: "DIOGO", "PAULO").
-   - valorTotalCentavos: valor em centavos se discriminado na linha (ex: R$ 420,00 -> 42000; R$ 315,00 -> 31500).
-2. Se houver total geral no cabeçalho ou rodapé, extraia em totalViagensGeral.
-3. Ignore linhas que não sejam de mapas de entrega (cabeçalhos de colunas, assinaturas, legendas).
-4. Retorne obrigatoriamente um JSON correspondente ao esquema fornecido.`;
+REGRAS DE LEITURA E AUDITORIA MATEMÁTICA:
+1. Extraia o campo 'totalViagensPlanilha' se houver total geral impresso no rodapé ou cabeçalho (ex: se o rodapé diz "TOTAL 121 VIAGENS", extraia 121).
+2. Para cada linha de mapa individual (ATENÇÃO: NUNCA inclua a linha de TOTAL como se fosse um mapa!):
+   - numeroMapa: número do mapa ou remessa (ex: "76466", "76467", "76210", etc.). Extraia apenas os dígitos.
+   - quantidadeViagens: número de viagens daquele mapa específico (ex: 4, 3, 2, 5, etc.).
+   - data: data se visível (ex: "06/11", "2026-11-06").
+   - motorista: nome do motorista associado (ex: "DIOGO", "PAULO").
+   - valorTotalCentavos: valor em centavos se discriminado na linha.
+3. Se houver mais de uma linha com o mesmo mapa, consolide somando as viagens daquele mesmo mapa.
+4. Ignore cabeçalhos, legendas e assinaturas.`;
 
     const promptText = 'Analise a imagem da planilha/fechamento da Fadel e extraia todos os mapas com as respectivas viagens lançadas em formato JSON.';
 
     // Invoca Gemini Vision priorizando modelos rápidos, estáveis e de baixa latência
     const modelCandidates = [
+      'gemini-3.8-flash',
       'gemini-2.0-flash',
       'gemini-1.5-flash',
-      'gemini-2.5-flash',
-      'gemini-3.8-flash',
       'gemini-3.5-flash-lite',
-      'gemini-2.5-flash-lite',
     ];
 
     const responseSchema = {
       type: Type.OBJECT,
       properties: {
         tituloPlanilha: { type: Type.STRING },
-        totalViagensGeral: { type: Type.NUMBER },
-        valorTotalGeralCentavos: { type: Type.NUMBER },
+        totalViagensPlanilha: { type: Type.NUMBER },
         linhas: {
           type: Type.ARRAY,
           items: {

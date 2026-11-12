@@ -136,6 +136,8 @@ export function gerarTextoContestacaoMapa(
   
   if (diferencaViagens > 0) {
     texto += `• Diferença a ajustar: *+${diferencaViagens} viagens* (${formatarMoeda(diferencaValorCentavos)})\n\n`;
+  } else if (diferencaViagens < 0) {
+    texto += `• Diferença na planilha: *${diferencaViagens} viagens* (Fadel lançou a mais)\n\n`;
   } else {
     texto += `\n`;
   }
@@ -150,6 +152,35 @@ export function gerarTextoContestacaoMapa(
   }
 
   texto += `Poderia por gentileza atualizar na planilha para que eu possa emitir a Nota Fiscal com o valor correto? Muito obrigado!`;
+
+  return texto;
+}
+
+/**
+ * FORMATO 4: CONTESTAÇÃO DE MAPA AUSENTE / FALTANTE NA PLANILHA FADEL
+ * Utilizado quando o mapa foi realizado pela equipe mas a Fadel esqueceu de incluir na planilha.
+ */
+export function gerarTextoMapaFaltanteFadel(mapa: MapaEntrega): string {
+  const dataFormatada = formatarDataBR(mapa.dataOperacao);
+  const listaCodigos = mapa.codigosClientes?.join(', ') || '';
+  const totalClientes = mapa.codigosClientes?.length || 0;
+
+  let texto = `Olá! Tudo bem?\n\n`;
+  texto += `Identifiquei que o *Mapa ${mapa.numeroMapa}* do dia *${dataFormatada}* (Motorista *${mapa.motorista}*) *NÃO CONSTA* no fechamento quinzenal da Fadel:\n\n`;
+  texto += `• Viagens realizadas no transbordo: *${mapa.quantidadeViagens} viagens* (${formatarMoeda(mapa.valorTotalCentavos)})\n`;
+  texto += `• Carga: *${mapa.tipoCarga.toUpperCase()}*\n`;
+  texto += `• Valor a ser incluído: *${formatarMoeda(mapa.valorTotalCentavos)}*\n\n`;
+
+  if (totalClientes > 0) {
+    texto += `Para comprovação, seguem os *${totalClientes} clientes de Pipa* atendidos nesse mapa:\n`;
+    texto += `👉 ${listaCodigos}\n\n`;
+  }
+
+  if (mapa.observacoes) {
+    texto += `Obs: ${mapa.observacoes}\n\n`;
+  }
+
+  texto += `Poderia por gentileza incluir este mapa na planilha para que eu possa emitir a Nota Fiscal com o total correto de viagens? Muito obrigado!`;
 
   return texto;
 }
