@@ -49,13 +49,18 @@ export async function POST(req: NextRequest) {
     // 4. Inicializa o cliente Gemini
     const ai = new GoogleGenAI({ apiKey });
 
-    // Prepara as imagens para envio multimodal
+    // Prepara as imagens para envio multimodal garantindo extração pura do Base64 e MIME type correto
     const inlineParts = imagensBase64.map(base64Raw => {
-      // Remove prefixo data:image/... se presente
-      const cleanBase64 = base64Raw.replace(/^data:image\/[a-zA-Z]+;base64,/, '');
+      let mimeType = 'image/jpeg';
+      const match = base64Raw.match(/^data:(image\/[a-zA-Z0-9.+_-]+);base64,/i);
+      if (match && match[1]) {
+        mimeType = match[1].toLowerCase();
+      }
+      const commaIndex = base64Raw.indexOf(',');
+      const cleanBase64 = commaIndex !== -1 ? base64Raw.slice(commaIndex + 1).trim() : base64Raw.trim();
       return {
         inlineData: {
-          mimeType: 'image/jpeg',
+          mimeType,
           data: cleanBase64,
         },
       };
@@ -65,28 +70,29 @@ export async function POST(req: NextRequest) {
 Sua missão é ler com precisão absoluta as folhas fotografadas de um mesmo mapa (Relação de Entregas e/ou Mapa de Separação de Paletes, que podem conter Folha 1, Folha 2, Folha 3, etc.) e extrair os dados consolidados em JSON estrito.
 
 REGRAS DE LEITURA PARA MÚLTIPLAS FOLHAS:
-1. Extraia o número do Mapa (ex: "76466", "76467") que se repete no topo de todas as folhas do mesmo lote.
+1. Extraia o número do Mapa (ex: "76466", "76467") que se repete no topo de todas as folhas do mesmo lote. Se ilegível ou ausente na imagem, retorne string vazia "".
 2. Extraia a Placa do Veículo e a Data da Operação (formate como AAAA-MM-DD se possível).
 3. Na tabela de entregas, CONSOLIDE todos os clientes listados em TODAS as folhas fotografadas:
    - Se um cliente aparecer em mais de uma folha, unifique somando os pesos.
    - codigoCliente: código numérico do ponto de venda (ex: "8834", "4006", "69008", "78447").
-   - nomeCliente: razão social ou nome fantasia do estabelecimento.
-   - endereco: logradouro e número (ex: "Rua do Céu, 25", "Av. Baía dos Golfinhos, 744").
-   - bairro: bairro impresso na folha (ex: "PIPA", "CENTRO", "PRAIA DA PIPA", "TIBAU DO SUL").
+   - nomeCliente: razão social ou nome fantasia do estabelecimento (se não houver, use "Ponto de Venda").
+   - endereco: logradouro e número (ex: "Rua do Céu, 25", "Av. Baía dos Golfinhos, 744"). Se não legível, use "".
+   - bairro: bairro impresso na folha (ex: "PIPA", "CENTRO", "PRAIA DA PIPA", "TIBAU DO SUL"). Se não legível, use "PIPA".
    - pesoKg: peso total das mercadorias daquele cliente em kg, se legível.
    - temRetornavel: true se houver qualquer item retornável (600ml, 1L, Litrão, Garrafeira, Engradado, Retornável, CX RET, Vasilhame), false se for exclusivamente descartável (lata, pet, one way).
-4. Ignore cabeçalhos repetidos e totalizadores parciais como se fossem clientes.`;
+4. Ignore cabeçalhos repetidos e totalizadores parciais como se fossem clientes.
+5. Retorne obrigatoriamente um objeto JSON com as propriedades 'numeroMapa' e a lista 'entregas'.`;
 
-    const promptText = 'Analise a imagem da folha Promax anexa e extraia todos os dados de entregas conforme as regras.';
+    const promptText = 'Analise as imagens da folha Promax anexa e extraia todos os dados de entregas conforme as instruções em formato JSON.';
 
-    // Invoca Gemini Vision priorizando modelos rápidos com latência ultra-baixa e Structured Outputs JSON
+    // Invoca Gemini Vision priorizando modelos rápidos, estáveis e de baixa latência
     const modelCandidates = [
-      'gemini-2.5-flash',
       'gemini-2.0-flash',
-      'gemini-2.5-flash-lite',
       'gemini-1.5-flash',
+      'gemini-2.5-flash',
       'gemini-3.8-flash',
       'gemini-3.5-flash-lite',
+      'gemini-2.5-flash-lite',
     ];
 
     const responseSchema = {
@@ -108,11 +114,11 @@ REGRAS DE LEITURA PARA MÚLTIPLAS FOLHAS:
               pesoKg: { type: Type.NUMBER },
               temRetornavel: { type: Type.BOOLEAN },
             },
-            required: ['codigoCliente', 'nomeCliente', 'endereco', 'bairro', 'temRetornavel'],
+            required: ['codigoCliente'],
           },
         },
       },
-      required: ['numeroMapa', 'entregas'],
+      required: ['entregas'],
     };
 
     let response: any = null;
@@ -120,7 +126,7 @@ REGRAS DE LEITURA PARA MÚLTIPLAS FOLHAS:
 
     for (const modelName of modelCandidates) {
       try {
-        // Tenta desativar thinkingBudget (0 = desativa raciocínio longo desnecessário no OCR, respondendo na hora)
+        // Tentativa 1: Structured outputs com thinkingBudget: 0 (ultra-rápido)
         try {
           response = await ai.models.generateContent({
             model: modelName,
@@ -137,22 +143,39 @@ REGRAS DE LEITURA PARA MÚLTIPLAS FOLHAS:
               thinkingConfig: { thinkingBudget: 0 },
             },
           });
-        } catch (errThinking) {
-          // Se o modelo não aceitar thinkingConfig (ex: 1.5-flash ou 2.0-flash), tenta sem o parâmetro
-          response = await ai.models.generateContent({
-            model: modelName,
-            contents: [
-              {
-                role: 'user',
-                parts: [...inlineParts, { text: promptText }],
+        } catch {
+          // Tentativa 2: Sem thinkingConfig (compatível com modelos padrão)
+          try {
+            response = await ai.models.generateContent({
+              model: modelName,
+              contents: [
+                {
+                  role: 'user',
+                  parts: [...inlineParts, { text: promptText }],
+                },
+              ],
+              config: {
+                systemInstruction: systemPrompt,
+                responseMimeType: 'application/json',
+                responseSchema,
               },
-            ],
-            config: {
-              systemInstruction: systemPrompt,
-              responseMimeType: 'application/json',
-              responseSchema,
-            },
-          });
+            });
+          } catch {
+            // Tentativa 3: JSON simples sem schema estrito (máxima tolerância a layouts variáveis)
+            response = await ai.models.generateContent({
+              model: modelName,
+              contents: [
+                {
+                  role: 'user',
+                  parts: [...inlineParts, { text: promptText }],
+                },
+              ],
+              config: {
+                systemInstruction: systemPrompt,
+                responseMimeType: 'application/json',
+              },
+            });
+          }
         }
 
         if (response && response.text) {
@@ -168,8 +191,15 @@ REGRAS DE LEITURA PARA MÚLTIPLAS FOLHAS:
       throw ultimoErro || new Error('Não foi possível obter resposta dos modelos de visão Gemini.');
     }
 
-    const textoResposta = response.text.trim();
-    const jsonExtraido = JSON.parse(textoResposta);
+    // Decodifica JSON de forma limpa e resiliente contra fences de markdown
+    const textoCru = response.text.trim();
+    let limpo = textoCru.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    const inicioObj = limpo.indexOf('{');
+    const fimObj = limpo.lastIndexOf('}');
+    if (inicioObj !== -1 && fimObj !== -1 && fimObj > inicioObj) {
+      limpo = limpo.substring(inicioObj, fimObj + 1);
+    }
+    const jsonExtraido = JSON.parse(limpo);
 
     return NextResponse.json({
       sucesso: true,

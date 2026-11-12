@@ -49,12 +49,18 @@ export async function POST(req: NextRequest) {
     // 4. Inicializa o cliente Gemini
     const ai = new GoogleGenAI({ apiKey });
 
-    // Prepara as imagens para envio multimodal
+    // Prepara as imagens para envio multimodal garantindo extração pura do Base64 e MIME type correto
     const inlineParts = imagensBase64.map(base64Raw => {
-      const cleanBase64 = base64Raw.replace(/^data:image\/[a-zA-Z]+;base64,/, '');
+      let mimeType = 'image/jpeg';
+      const match = base64Raw.match(/^data:(image\/[a-zA-Z0-9.+_-]+);base64,/i);
+      if (match && match[1]) {
+        mimeType = match[1].toLowerCase();
+      }
+      const commaIndex = base64Raw.indexOf(',');
+      const cleanBase64 = commaIndex !== -1 ? base64Raw.slice(commaIndex + 1).trim() : base64Raw.trim();
       return {
         inlineData: {
-          mimeType: 'image/jpeg',
+          mimeType,
           data: cleanBase64,
         },
       };
@@ -72,18 +78,18 @@ REGRAS DE EXTRAÇÃO:
    - valorTotalCentavos: valor em centavos se discriminado na linha (ex: R$ 420,00 -> 42000; R$ 315,00 -> 31500).
 2. Se houver total geral no cabeçalho ou rodapé, extraia em totalViagensGeral.
 3. Ignore linhas que não sejam de mapas de entrega (cabeçalhos de colunas, assinaturas, legendas).
-4. Retorne obrigatoriamente um JSON estrito correspondente ao esquema fornecido.`;
+4. Retorne obrigatoriamente um JSON correspondente ao esquema fornecido.`;
 
-    const promptText = 'Analise a imagem da planilha/fechamento da Fadel e extraia todos os mapas com as respectivas viagens lançadas.';
+    const promptText = 'Analise a imagem da planilha/fechamento da Fadel e extraia todos os mapas com as respectivas viagens lançadas em formato JSON.';
 
-    // Invoca Gemini Vision priorizando modelos rápidos de baixa latência
+    // Invoca Gemini Vision priorizando modelos rápidos, estáveis e de baixa latência
     const modelCandidates = [
-      'gemini-2.5-flash',
       'gemini-2.0-flash',
-      'gemini-2.5-flash-lite',
       'gemini-1.5-flash',
+      'gemini-2.5-flash',
       'gemini-3.8-flash',
       'gemini-3.5-flash-lite',
+      'gemini-2.5-flash-lite',
     ];
 
     const responseSchema = {
@@ -115,7 +121,7 @@ REGRAS DE EXTRAÇÃO:
 
     for (const modelName of modelCandidates) {
       try {
-        // Tenta com thinkingBudget: 0 para velocidade máxima
+        // Tentativa 1: Structured outputs com thinkingBudget: 0
         try {
           response = await ai.models.generateContent({
             model: modelName,
@@ -133,21 +139,38 @@ REGRAS DE EXTRAÇÃO:
             },
           });
         } catch {
-          // Fallback sem thinkingConfig
-          response = await ai.models.generateContent({
-            model: modelName,
-            contents: [
-              {
-                role: 'user',
-                parts: [...inlineParts, { text: promptText }],
+          // Tentativa 2: Sem thinkingConfig
+          try {
+            response = await ai.models.generateContent({
+              model: modelName,
+              contents: [
+                {
+                  role: 'user',
+                  parts: [...inlineParts, { text: promptText }],
+                },
+              ],
+              config: {
+                systemInstruction: systemPrompt,
+                responseMimeType: 'application/json',
+                responseSchema,
               },
-            ],
-            config: {
-              systemInstruction: systemPrompt,
-              responseMimeType: 'application/json',
-              responseSchema,
-            },
-          });
+            });
+          } catch {
+            // Tentativa 3: JSON simples sem schema estrito
+            response = await ai.models.generateContent({
+              model: modelName,
+              contents: [
+                {
+                  role: 'user',
+                  parts: [...inlineParts, { text: promptText }],
+                },
+              ],
+              config: {
+                systemInstruction: systemPrompt,
+                responseMimeType: 'application/json',
+              },
+            });
+          }
         }
 
         if (response && response.text) {
@@ -163,8 +186,15 @@ REGRAS DE EXTRAÇÃO:
       throw ultimoErro || new Error('Não foi possível obter resposta dos modelos de visão Gemini.');
     }
 
-    const textoResposta = response.text.trim();
-    const jsonExtraido = JSON.parse(textoResposta);
+    // Decodifica JSON de forma limpa e resiliente contra fences de markdown
+    const textoCru = response.text.trim();
+    let limpo = textoCru.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    const inicioObj = limpo.indexOf('{');
+    const fimObj = limpo.lastIndexOf('}');
+    if (inicioObj !== -1 && fimObj !== -1 && fimObj > inicioObj) {
+      limpo = limpo.substring(inicioObj, fimObj + 1);
+    }
+    const jsonExtraido = JSON.parse(limpo);
 
     return NextResponse.json({
       sucesso: true,

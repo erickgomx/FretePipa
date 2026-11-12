@@ -45,48 +45,150 @@ interface ItemEntregaProcessado {
 }
 
 /**
- * Comprime uma imagem via HTML5 Canvas otimizada para OCR de alta velocidade (1280px, JPEG qualidade 0.72)
- * Reduz o payload em ~75% mantendo os dígitos e textos de notas Promax perfeitamente nítidos.
+ * Comprime uma imagem via HTML5 Canvas otimizada para OCR de alta velocidade (1280px, JPEG qualidade 0.74)
+ * Utiliza sistema resiliente de 3 camadas: createImageBitmap -> URL.createObjectURL -> FileReader.
+ * Nunca trava ou rejeita imagens válidas da galeria ou WhatsApp.
  */
-export const comprimirImagem = (file: File): Promise<string> => {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.readAsDataURL(file);
-    reader.onload = event => {
-      const img = new Image();
-      img.src = event.target?.result as string;
-      img.onload = () => {
-        const maxDim = 1280;
-        let largura = img.width;
-        let altura = img.height;
+export const comprimirImagem = async (file: File): Promise<string> => {
+  if (!file || file.size === 0) {
+    throw new Error('Arquivo de imagem inválido ou vazio.');
+  }
 
-        if (largura > maxDim || altura > maxDim) {
-          if (largura > altura) {
-            altura = Math.round((altura * maxDim) / largura);
-            largura = maxDim;
-          } else {
-            largura = Math.round((largura * maxDim) / altura);
-            altura = maxDim;
-          }
-        }
+  const maxDim = 1280;
+  const qualidade = 0.74;
 
-        const canvas = document.createElement('canvas');
-        canvas.width = largura;
-        canvas.height = altura;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(img.src);
-          return;
+  // 1. Tenta caminho nativo com createImageBitmap (ultra-rápido, respeita EXIF e não estoura memória)
+  if (typeof window !== 'undefined' && 'createImageBitmap' in window) {
+    try {
+      const bitmap = await createImageBitmap(file);
+      let largura = bitmap.width;
+      let altura = bitmap.height;
+
+      if (largura > maxDim || altura > maxDim) {
+        if (largura > altura) {
+          altura = Math.round((altura * maxDim) / largura);
+          largura = maxDim;
+        } else {
+          largura = Math.round((largura * maxDim) / altura);
+          altura = maxDim;
         }
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = largura;
+      canvas.height = altura;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(img, 0, 0, largura, altura);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
-        resolve(dataUrl);
-      };
-      img.onerror = err => reject(err);
+        ctx.drawImage(bitmap, 0, 0, largura, altura);
+        bitmap.close();
+        return canvas.toDataURL('image/jpeg', qualidade);
+      }
+      bitmap.close();
+    } catch (bitmapErr) {
+      console.warn('[comprimirImagem] createImageBitmap falhou, tentando fallback Image/Blob:', bitmapErr);
+    }
+  }
+
+  // 2. Fallback com URL.createObjectURL e HTMLImageElement
+  if (typeof window !== 'undefined' && 'URL' in window && typeof URL.createObjectURL === 'function') {
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const objectUrl = URL.createObjectURL(file);
+        const img = new Image();
+
+        img.onload = () => {
+          URL.revokeObjectURL(objectUrl);
+          let largura = img.width;
+          let altura = img.height;
+
+          if (largura > maxDim || altura > maxDim) {
+            if (largura > altura) {
+              altura = Math.round((altura * maxDim) / largura);
+              largura = maxDim;
+            } else {
+              largura = Math.round((largura * maxDim) / altura);
+              altura = maxDim;
+            }
+          }
+
+          const canvas = document.createElement('canvas');
+          canvas.width = largura;
+          canvas.height = altura;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(img.src);
+            return;
+          }
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, 0, 0, largura, altura);
+          resolve(canvas.toDataURL('image/jpeg', qualidade));
+        };
+
+        img.onerror = err => {
+          URL.revokeObjectURL(objectUrl);
+          reject(err);
+        };
+
+        img.src = objectUrl;
+      });
+      return dataUrl;
+    } catch (objUrlErr) {
+      console.warn('[comprimirImagem] URL.createObjectURL falhou, tentando fallback FileReader:', objUrlErr);
+    }
+  }
+
+  // 3. Fallback final resiliente com FileReader (sempre lê o arquivo e nunca bloqueia o operador)
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = event => {
+      const result = event.target?.result as string;
+      if (!result) {
+        reject(new Error('Falha ao ler o conteúdo da imagem.'));
+        return;
+      }
+      try {
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const canvas = document.createElement('canvas');
+            let largura = img.width;
+            let altura = img.height;
+            if (largura > maxDim || altura > maxDim) {
+              if (largura > altura) {
+                altura = Math.round((altura * maxDim) / largura);
+                largura = maxDim;
+              } else {
+                largura = Math.round((largura * maxDim) / altura);
+                altura = maxDim;
+              }
+            }
+            canvas.width = largura;
+            canvas.height = altura;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              resolve(result);
+              return;
+            }
+            ctx.drawImage(img, 0, 0, largura, altura);
+            resolve(canvas.toDataURL('image/jpeg', qualidade));
+          } catch {
+            resolve(result);
+          }
+        };
+        img.onerror = () => {
+          // Mesmo se falhar no canvas, passa o base64 para a IA tentar ler
+          resolve(result);
+        };
+        img.src = result;
+      } catch {
+        resolve(result);
+      }
     };
-    reader.onerror = err => reject(err);
+    reader.onerror = () => reject(new Error('Não foi possível ler o arquivo da galeria.'));
+    reader.readAsDataURL(file);
   });
 };
 
@@ -145,6 +247,7 @@ export function ScannerPromaxModal({
 
   /**
    * Trata seleção de fotos (permite até 10 folhas do mesmo mapa)
+   * Processa cada imagem individualmente com tolerância a falhas.
    */
   const handleSelecionarArquivos = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -153,19 +256,26 @@ export function ScannerPromaxModal({
     dispararVibracao(25);
     setErro(null);
 
-    try {
-      const novasFotos: string[] = [];
-      for (let i = 0; i < files.length; i++) {
+    const novasFotos: string[] = [];
+    for (let i = 0; i < files.length; i++) {
+      try {
         const comprimida = await comprimirImagem(files[i]);
-        novasFotos.push(comprimida);
+        if (comprimida) {
+          novasFotos.push(comprimida);
+        }
+      } catch (errFoto) {
+        console.warn('Erro ao processar foto individual:', errFoto);
       }
-      setFotosBase64(prev => [...prev, ...novasFotos].slice(0, 10));
-    } catch {
-      setErro('Falha ao processar fotos. Tente novamente.');
-    } finally {
-      if (cameraInputRef.current) cameraInputRef.current.value = '';
-      if (galeriaInputRef.current) galeriaInputRef.current.value = '';
     }
+
+    if (novasFotos.length > 0) {
+      setFotosBase64(prev => [...prev, ...novasFotos].slice(0, 10));
+    } else {
+      setErro('Não foi possível ler as fotos selecionadas da galeria. Verifique as permissões de acesso às fotos ou tente fotografar com a câmera.');
+    }
+
+    if (cameraInputRef.current) cameraInputRef.current.value = '';
+    if (galeriaInputRef.current) galeriaInputRef.current.value = '';
   };
 
   /**
@@ -615,7 +725,7 @@ export function ScannerPromaxModal({
             <input
               ref={cameraInputRef}
               type="file"
-              accept="image/*"
+              accept="image/*,image/jpeg,image/png,image/webp,image/heic,image/heif"
               capture="environment"
               multiple
               onChange={handleSelecionarArquivos}
@@ -624,7 +734,7 @@ export function ScannerPromaxModal({
             <input
               ref={galeriaInputRef}
               type="file"
-              accept="image/*"
+              accept="image/*,image/jpeg,image/png,image/webp,image/heic,image/heif"
               multiple
               onChange={handleSelecionarArquivos}
               className="hidden"

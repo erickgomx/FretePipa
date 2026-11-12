@@ -243,14 +243,21 @@ export default function CadernoPage() {
     try {
       const novasFotos: string[] = [];
       for (let i = 0; i < files.length; i++) {
-        const comprimida = await comprimirImagem(files[i]);
-        novasFotos.push(comprimida);
+        try {
+          const comprimida = await comprimirImagem(files[i]);
+          if (comprimida) {
+            novasFotos.push(comprimida);
+          }
+        } catch (errFoto) {
+          console.warn('Erro ao processar foto individual:', errFoto);
+        }
       }
-      setFotosCapturadas(novasFotos);
+      if (novasFotos.length > 0) {
+        setFotosCapturadas(novasFotos);
+      }
       setModalOcrAberto(true);
     } catch (err) {
       console.error('Erro ao comprimir foto:', err);
-      setFotosCapturadas([]);
       setModalOcrAberto(true);
     } finally {
       setIsCompactandoFoto(false);
@@ -265,7 +272,7 @@ export default function CadernoPage() {
       <input
         ref={cameraInputRef}
         type="file"
-        accept="image/*"
+        accept="image/*,image/jpeg,image/png,image/webp,image/heic,image/heif"
         capture="environment"
         multiple
         onChange={handleFotoCameraInicial}
@@ -274,7 +281,7 @@ export default function CadernoPage() {
       <input
         ref={galeriaInputRef}
         type="file"
-        accept="image/*"
+        accept="image/*,image/jpeg,image/png,image/webp,image/heic,image/heif"
         multiple
         onChange={handleFotoCameraInicial}
         className="hidden"

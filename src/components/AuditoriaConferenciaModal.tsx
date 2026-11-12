@@ -275,7 +275,7 @@ export function AuditoriaConferenciaModal({
           <input
             ref={fadelCameraInputRef}
             type="file"
-            accept="image/*"
+            accept="image/*,image/jpeg,image/png,image/webp,image/heic,image/heif"
             capture="environment"
             onChange={handleFotoPlanilhaFadel}
             className="hidden"
@@ -283,7 +283,7 @@ export function AuditoriaConferenciaModal({
           <input
             ref={fadelGaleriaInputRef}
             type="file"
-            accept="image/*"
+            accept="image/*,image/jpeg,image/png,image/webp,image/heic,image/heif"
             onChange={handleFotoPlanilhaFadel}
             className="hidden"
           />
