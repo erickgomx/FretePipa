@@ -32,8 +32,6 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   themeColor: '#09090B',
 };
 
@@ -54,9 +52,9 @@ export default function RootLayout({
       <body className="bg-[#09090B] text-[#FAFAFA] min-h-screen antialiased flex flex-col selection:bg-emerald-600 selection:text-white">
         <PwaRegister />
         <AuthGate>
-          <div className="w-full max-w-lg mx-auto flex flex-col min-h-screen relative shadow-2xl bg-[#09090B] border-x border-[#1c1c20]">
+          <div className="w-full min-h-screen flex flex-col bg-[#09090B]">
             <SyncStatusHeader />
-            <main className="flex-1 pb-24 px-3 pt-3">
+            <main className="flex-1 w-full max-w-5xl mx-auto px-3 sm:px-6 lg:px-8 pt-4 pb-24 md:pb-10">
               {children}
             </main>
             <BottomNav />

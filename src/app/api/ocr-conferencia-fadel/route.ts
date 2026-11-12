@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { GoogleGenAI, Type } from '@google/genai';
 import { z } from 'zod';
+import { runGeminiMultimodalOcr } from '@/services/geminiOcrService';
 
 export const maxDuration = 120; // Permite até 120s no Vercel para planilhas e relatórios extensos
 export const dynamic = 'force-dynamic';
@@ -46,26 +46,6 @@ export async function POST(req: NextRequest) {
 
     const { imagensBase64 } = parseResult.data;
 
-    // 4. Inicializa o cliente Gemini
-    const ai = new GoogleGenAI({ apiKey });
-
-    // Prepara as imagens para envio multimodal garantindo extração pura do Base64 e MIME type correto
-    const inlineParts = imagensBase64.map(base64Raw => {
-      let mimeType = 'image/jpeg';
-      const match = base64Raw.match(/^data:(image\/[a-zA-Z0-9.+_-]+);base64,/i);
-      if (match && match[1]) {
-        mimeType = match[1].toLowerCase();
-      }
-      const commaIndex = base64Raw.indexOf(',');
-      const cleanBase64 = commaIndex !== -1 ? base64Raw.slice(commaIndex + 1).trim() : base64Raw.trim();
-      return {
-        inlineData: {
-          mimeType,
-          data: cleanBase64,
-        },
-      };
-    });
-
     const systemPrompt = `Você é um auditor financeiro e perito em conferência de fretes da Fadel Transportes / Ambev (operação de transbordo Praia da Pipa).
 Sua missão é ler com precisão matemática absoluta a foto da PLANILHA DE CONTROLE DE VIAGENS / FECHAMENTO quinzenal enviada pela Fadel e extrair a lista de mapas e viagens lançadas.
 
@@ -89,54 +69,13 @@ REGRAS DE LEITURA E AUDITORIA MATEMÁTICA:
 
     const promptText = 'Analise a imagem da planilha/fechamento da Fadel e extraia todos os mapas com as respectivas viagens lançadas em formato JSON.';
 
-    // Força o uso do gemini-3.5-flash-lite (ultra-rápido, 1M context, menor latência)
-    const modelCandidates = [
-      'gemini-3.5-flash-lite',
-      'gemini-3.8-flash',
-      'gemini-2.0-flash',
-    ];
-
-    let response: any = null;
-    let ultimoErro: any = null;
-
-    for (const modelName of modelCandidates) {
-      try {
-        response = await ai.models.generateContent({
-          model: modelName,
-          contents: [
-            {
-              role: 'user',
-              parts: [...inlineParts, { text: promptText }],
-            },
-          ],
-          config: {
-            systemInstruction: systemPrompt,
-            responseMimeType: 'application/json',
-          },
-        });
-
-        if (response && response.text) {
-          break;
-        }
-      } catch (err: any) {
-        ultimoErro = err;
-        console.warn(`[OCR Conferencia Fadel] Falha no modelo ${modelName}, tentando alternativo...`, err?.message || err);
-      }
-    }
-
-    if (!response || !response.text) {
-      throw ultimoErro || new Error('Não foi possível obter resposta dos modelos de visão Gemini.');
-    }
-
-    // Decodifica JSON de forma limpa e resiliente contra fences de markdown
-    const textoCru = response.text.trim();
-    let limpo = textoCru.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-    const inicioObj = limpo.indexOf('{');
-    const fimObj = limpo.lastIndexOf('}');
-    if (inicioObj !== -1 && fimObj !== -1 && fimObj > inicioObj) {
-      limpo = limpo.substring(inicioObj, fimObj + 1);
-    }
-    const jsonExtraido = JSON.parse(limpo);
+    // Executa via runner resiliente (Interactions API / gemini-3.8-flash com fallback seguro para gemini-3.5-flash-lite)
+    const jsonExtraido = await runGeminiMultimodalOcr({
+      apiKey,
+      systemPrompt,
+      promptText,
+      imagensBase64,
+    });
 
     return NextResponse.json({
       sucesso: true,

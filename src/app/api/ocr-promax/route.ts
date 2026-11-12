@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { GoogleGenAI, Type } from '@google/genai';
 import { z } from 'zod';
+import { runGeminiMultimodalOcr } from '@/services/geminiOcrService';
 
-export const maxDuration = 120; // Permite até 120s no Vercel (evita encerramento abrupto em conexões lentas ou folhas múltiplas)
+export const maxDuration = 120; // Permite até 120s no Vercel para mapas com muitas fotos/itens
 export const dynamic = 'force-dynamic';
 
-const OcrRequestSchema = z.object({
-  imagensBase64: z.array(z.string().min(10)).min(1).max(10),
+const OcrPromaxRequestSchema = z.object({
+  imagensBase64: z.array(z.string().min(10)).min(1).max(5),
 });
 
 export async function POST(req: NextRequest) {
@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
     if (!apiKey) {
       return NextResponse.json(
         {
-          erro: 'GEMINI_API_KEY não configurada no servidor. Utilize o preenchimento manual expresso.',
+          erro: 'GEMINI_API_KEY não configurada no servidor. Cadastre o mapa manualmente.',
         },
         { status: 503 }
       );
@@ -36,7 +36,7 @@ export async function POST(req: NextRequest) {
 
     // 3. Validação do Payload
     const body = await req.json();
-    const parseResult = OcrRequestSchema.safeParse(body);
+    const parseResult = OcrPromaxRequestSchema.safeParse(body);
     if (!parseResult.success) {
       return NextResponse.json(
         { erro: 'Payload inválido. Envie ao menos uma imagem em Base64.' },
@@ -46,37 +46,16 @@ export async function POST(req: NextRequest) {
 
     const { imagensBase64 } = parseResult.data;
 
-    // 4. Inicializa o cliente Gemini
-    const ai = new GoogleGenAI({ apiKey });
+    const systemPrompt = `Você é um perito em digitalização de folhas de despacho logístico da Ambev/Promax para a operação de transbordo Praia da Pipa / Tibau do Sul.
+Sua missão é extrair com precisão cirúrgica todas as entregas listadas na folha impressa (incluindo número do mapa e dados dos clientes).
 
-    // Prepara as imagens para envio multimodal garantindo extração pura do Base64 e MIME type correto
-    const inlineParts = imagensBase64.map(base64Raw => {
-      let mimeType = 'image/jpeg';
-      const match = base64Raw.match(/^data:(image\/[a-zA-Z0-9.+_-]+);base64,/i);
-      if (match && match[1]) {
-        mimeType = match[1].toLowerCase();
-      }
-      const commaIndex = base64Raw.indexOf(',');
-      const cleanBase64 = commaIndex !== -1 ? base64Raw.slice(commaIndex + 1).trim() : base64Raw.trim();
-      return {
-        inlineData: {
-          mimeType,
-          data: cleanBase64,
-        },
-      };
-    });
-
-    const systemPrompt = `Você é um perito em digitalização e auditoria de documentos logísticos da Ambev / Fadel Transportes (sistema Promax Web - CD Natal).
-Sua missão é ler com precisão absoluta as folhas fotografadas de um mesmo mapa (Relação de Entregas e/ou Mapa de Separação de Paletes, que podem conter Folha 1, Folha 2, Folha 3, etc.) e extrair os dados consolidados em JSON estrito.
-
-REGRAS DE LEITURA PARA MÚLTIPLAS FOLHAS:
-1. Extraia o número do Mapa (ex: "76466", "76467") que se repete no topo de todas as folhas do mesmo lote. Se ilegível ou ausente na imagem, retorne string vazia "".
-2. Extraia a Placa do Veículo e a Data da Operação (formate como AAAA-MM-DD se possível).
-3. Na tabela de entregas, CONSOLIDE todos os clientes listados em TODAS as folhas fotografadas:
-   - Se um cliente aparecer em mais de uma folha, unifique somando os pesos.
-   - codigoCliente: código numérico do ponto de venda (ex: "8834", "4006", "69008", "78447").
-   - nomeCliente: razão social ou nome fantasia do estabelecimento (se não houver, use "Ponto de Venda").
-   - endereco: logradouro e número (ex: "Rua do Céu, 25", "Av. Baía dos Golfinhos, 744"). Se não legível, use "".
+REGRAS DE LEITURA E HIGIENIZAÇÃO:
+1. Extraia o número do Mapa (ou Remessa/Carga) presente no cabeçalho (ex: "76210", "75988").
+2. Identifique cada linha ou bloco de entrega para clientes.
+3. Para cada entrega, extraia:
+   - codigoCliente: código numérico do cliente/PDV (ex: "54029", "64975", "1133").
+   - razaoSocial: nome comercial ou razão social do estabelecimento.
+   - endereco: logradouro se presente.
    - bairro: bairro impresso na folha (ex: "PIPA", "CENTRO", "PRAIA DA PIPA", "TIBAU DO SUL"). Se não legível, use "PIPA".
    - pesoKg: peso total das mercadorias daquele cliente em kg, se legível.
    - temRetornavel: true se houver qualquer item retornável (600ml, 1L, Litrão, Garrafeira, Engradado, Retornável, CX RET, Vasilhame), false se for exclusivamente descartável (lata, pet, one way).
@@ -85,61 +64,20 @@ REGRAS DE LEITURA PARA MÚLTIPLAS FOLHAS:
 
     const promptText = 'Analise as imagens da folha Promax anexa e extraia todos os dados de entregas conforme as instruções em formato JSON.';
 
-    // Força o uso do gemini-3.5-flash-lite (ultra-rápido, 1M context, menor latência)
-    const modelCandidates = [
-      'gemini-3.5-flash-lite',
-      'gemini-3.8-flash',
-      'gemini-2.0-flash',
-    ];
-
-    let response: any = null;
-    let ultimoErro: any = null;
-
-    for (const modelName of modelCandidates) {
-      try {
-        response = await ai.models.generateContent({
-          model: modelName,
-          contents: [
-            {
-              role: 'user',
-              parts: [...inlineParts, { text: promptText }],
-            },
-          ],
-          config: {
-            systemInstruction: systemPrompt,
-            responseMimeType: 'application/json',
-          },
-        });
-
-        if (response && response.text) {
-          break;
-        }
-      } catch (err: any) {
-        ultimoErro = err;
-        console.warn(`[OCR Promax] Falha no modelo ${modelName}, tentando alternativo...`, err?.message || err);
-      }
-    }
-
-    if (!response || !response.text) {
-      throw ultimoErro || new Error('Não foi possível obter resposta dos modelos de visão Gemini.');
-    }
-
-    // Decodifica JSON de forma limpa e resiliente contra fences de markdown
-    const textoCru = response.text.trim();
-    let limpo = textoCru.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-    const inicioObj = limpo.indexOf('{');
-    const fimObj = limpo.lastIndexOf('}');
-    if (inicioObj !== -1 && fimObj !== -1 && fimObj > inicioObj) {
-      limpo = limpo.substring(inicioObj, fimObj + 1);
-    }
-    const jsonExtraido = JSON.parse(limpo);
+    // Executa via runner resiliente (Interactions API / gemini-3.8-flash com fallback seguro para gemini-3.5-flash-lite)
+    const jsonExtraido = await runGeminiMultimodalOcr({
+      apiKey,
+      systemPrompt,
+      promptText,
+      imagensBase64,
+    });
 
     return NextResponse.json({
       sucesso: true,
       dados: jsonExtraido,
     });
   } catch (erro: any) {
-    console.error('[API OCR Promax] Erro no processamento:', erro);
+    console.error('[API OCR Promax] Erro:', erro);
     let mensagemAmigavel = erro?.message || 'Falha na leitura inteligente da folha Promax.';
     try {
       if (typeof mensagemAmigavel === 'string' && mensagemAmigavel.trim().startsWith('{')) {
@@ -148,12 +86,11 @@ REGRAS DE LEITURA PARA MÚLTIPLAS FOLHAS:
           mensagemAmigavel = parsed.error.message;
         }
       }
-    } catch {
-      // Mantém mensagem original
-    }
+    } catch {}
 
     return NextResponse.json(
       {
+        sucesso: false,
         erro: mensagemAmigavel,
       },
       { status: 500 }
