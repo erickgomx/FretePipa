@@ -3,7 +3,7 @@ import { MapaEntrega, Quinzena, formatarMoeda } from '@/types/domain';
 /**
  * Formata data ISO (YYYY-MM-DD) para formato legível DD/MM/AAAA.
  */
-function formatarDataBR(dataIso: string): string {
+export function formatarDataBR(dataIso: string): string {
   if (!dataIso) return '';
   const partes = dataIso.split('-');
   if (partes.length === 3) {
@@ -15,13 +15,44 @@ function formatarDataBR(dataIso: string): string {
 /**
  * Formata data ISO (YYYY-MM-DD) para formato curto DD/MM.
  */
-function formatarDataCurta(dataIso: string): string {
+export function formatarDataCurta(dataIso: string): string {
   if (!dataIso) return '';
   const partes = dataIso.split('-');
   if (partes.length === 3) {
     return `${partes[2]}/${partes[1]}`;
   }
   return dataIso;
+}
+
+/**
+ * Interface com os dados consolidados da conferência para exportação.
+ */
+export interface DadosConferenciaExportacao {
+  quinzena: Quinzena;
+  totalViagensReal: number;
+  totalViagensFadel: number;
+  diferencaViagens: number;
+  diferencaCentavos: number;
+  mapasFaltantes: Array<{
+    mapa: MapaEntrega;
+    viagensApp: number;
+  }>;
+  mapasDivergentes: Array<{
+    mapa: MapaEntrega;
+    viagensApp: number;
+    viagensFadel: number;
+    diferenca: number;
+  }>;
+  mapasExtrasFadel: Array<{
+    numeroMapa: string;
+    quantidadeViagens: number;
+    data?: string;
+    motorista?: string;
+  }>;
+  mapasConciliados: Array<{
+    mapa: MapaEntrega;
+    viagens: number;
+  }>;
 }
 
 /**
@@ -181,6 +212,119 @@ export function gerarTextoMapaFaltanteFadel(mapa: MapaEntrega): string {
   }
 
   texto += `Poderia por gentileza incluir este mapa na planilha para que eu possa emitir a Nota Fiscal com o total correto de viagens? Muito obrigado!`;
+
+  return texto;
+}
+
+/**
+ * FORMATO 5: RELATÓRIO COMPLETO DO RESULTADO DA CONFERÊNCIA
+ * Exporta o laudo consolidado apontando mapas faltantes, divergências de viagens,
+ * mapas extras e resumo financeiro completo para envio ao encarregado no WhatsApp.
+ */
+export function gerarTextoResultadoConferencia(dados: DadosConferenciaExportacao): string {
+  const {
+    quinzena,
+    totalViagensReal,
+    totalViagensFadel,
+    diferencaViagens,
+    diferencaCentavos,
+    mapasFaltantes,
+    mapasDivergentes,
+    mapasExtrasFadel,
+    mapasConciliados,
+  } = dados;
+
+  let texto = `📋 *RELATÓRIO DE CONFERÊNCIA DE FRETES*\n`;
+  texto += `🏢 *Fadel Transportes / Ambev — Transbordo Pipa*\n`;
+  texto += `🗓️ *Período:* ${quinzena.titulo}\n`;
+  texto += `━━━━━━━━━━━━━━━━━━━━━\n\n`;
+
+  // Resumo Geral
+  texto += `📊 *RESUMO GERAL:*\n`;
+  texto += `• Real Realizado (App): *${totalViagensReal} viagens* (${formatarMoeda(totalViagensReal * 5250)})\n`;
+  texto += `• Planilha Fadel: *${totalViagensFadel} viagens* (${formatarMoeda(totalViagensFadel * 5250)})\n`;
+
+  if (diferencaViagens === 0) {
+    texto += `• Saldo de Auditoria: *✅ 100% CONCILIADO (Sem divergências)*\n`;
+  } else if (diferencaViagens < 0) {
+    texto += `• Saldo de Auditoria: *🚨 FADEL LANÇOU ${Math.abs(diferencaViagens)} VIAGENS A MENOS*\n`;
+    texto += `• Valor a regularizar: *${formatarMoeda(Math.abs(diferencaCentavos))} a favor do freteiro*\n`;
+  } else {
+    texto += `• Saldo de Auditoria: *ℹ️ Fadel lançou +${diferencaViagens} viagens a mais (${formatarMoeda(diferencaCentavos)})*\n`;
+  }
+
+  texto += `\n━━━━━━━━━━━━━━━━━━━━━\n`;
+
+  // 1. MAPAS FALTANTES NA PLANILHA DA FADEL
+  if (mapasFaltantes.length > 0) {
+    const viagensFaltandoTotal = mapasFaltantes.reduce((acc, item) => acc + item.viagensApp, 0);
+    texto += `\n🚨 *MAPAS FALTANTES NA PLANILHA FADEL (${mapasFaltantes.length} mapas — Total: ${viagensFaltandoTotal} viagens)*\n`;
+    texto += `_Estes mapas foram realizados no transbordo mas NÃO CONSTAM na planilha:_\n\n`;
+
+    mapasFaltantes.forEach(({ mapa }) => {
+      texto += `❌ *MAPA ${mapa.numeroMapa}* (${formatarDataBR(mapa.dataOperacao)} - ${mapa.motorista})\n`;
+      texto += `   • Viagens: *${mapa.quantidadeViagens} viagens* (${formatarMoeda(mapa.valorTotalCentavos)})\n`;
+      texto += `   • Carga: ${mapa.tipoCarga.toUpperCase()}${mapa.pesoTotalPipaKg ? ` (${mapa.pesoTotalPipaKg} kg)` : ''}\n`;
+      if (mapa.codigosClientes && mapa.codigosClientes.length > 0) {
+        texto += `   • Clientes atendidos (${mapa.codigosClientes.length}): ${mapa.codigosClientes.join(', ')}\n`;
+      }
+      if (mapa.observacoes) {
+        texto += `   • Obs: ${mapa.observacoes}\n`;
+      }
+      texto += `\n`;
+    });
+    texto += `━━━━━━━━━━━━━━━━━━━━━\n`;
+  }
+
+  // 2. MAPAS COM DIVERGÊNCIA DE QUANTIDADE
+  if (mapasDivergentes.length > 0) {
+    texto += `\n⚠️ *MAPAS COM DIVERGÊNCIA DE QUANTIDADE (${mapasDivergentes.length} mapas)*\n`;
+    texto += `_Mapas presentes na planilha mas com contagem diferente do executado:_\n\n`;
+
+    mapasDivergentes.forEach(({ mapa, viagensApp, viagensFadel, diferenca }) => {
+      const difStr = diferenca > 0 ? `+${diferenca}v (Fadel pagou mais)` : `${diferenca}v (Fadel pagou a menos)`;
+      const difValor = formatarMoeda(Math.abs(diferenca) * 5250);
+
+      texto += `🔸 *MAPA ${mapa.numeroMapa}* (${formatarDataBR(mapa.dataOperacao)} - ${mapa.motorista})\n`;
+      texto += `   • Realizado no App: *${viagensApp} viagens*\n`;
+      texto += `   • Na Planilha Fadel: *${viagensFadel} viagens*\n`;
+      texto += `   • Divergência: *${difStr}* (${difValor})\n`;
+      if (mapa.codigosClientes && mapa.codigosClientes.length > 0) {
+        texto += `   • Clientes comprovados (${mapa.codigosClientes.length}): ${mapa.codigosClientes.join(', ')}\n`;
+      }
+      if (mapa.observacoes) {
+        texto += `   • Obs: ${mapa.observacoes}\n`;
+      }
+      texto += `\n`;
+    });
+    texto += `━━━━━━━━━━━━━━━━━━━━━\n`;
+  }
+
+  // 3. MAPAS EXTRAS NA PLANILHA DA FADEL (SE HOUVER)
+  if (mapasExtrasFadel.length > 0) {
+    const somaExtras = mapasExtrasFadel.reduce((acc, m) => acc + m.quantidadeViagens, 0);
+    texto += `\nℹ️ *MAPAS NA PLANILHA FADEL NÃO LOCALIZADOS NO APP (${mapasExtrasFadel.length} mapas — ${somaExtras} viagens)*\n`;
+    mapasExtrasFadel.forEach(extra => {
+      texto += `   • Mapa ${extra.numeroMapa} (${extra.motorista || 'Motorista'}${extra.data ? ` - ${extra.data}` : ''}): *${extra.quantidadeViagens} viagens*\n`;
+    });
+    texto += `\n━━━━━━━━━━━━━━━━━━━━━\n`;
+  }
+
+  // 4. MAPAS CONCILIADOS (100% OK)
+  if (mapasConciliados.length > 0) {
+    const totalViagensOk = mapasConciliados.reduce((acc, m) => acc + m.viagens, 0);
+    texto += `\n✅ *MAPAS 100% CONCILIADOS (${mapasConciliados.length} mapas — ${totalViagensOk} viagens)*\n`;
+    texto += `_Mapas com quantidade de viagens idêntica entre o App e a Fadel._\n`;
+  }
+
+  // Mensagem Final
+  texto += `\n━━━━━━━━━━━━━━━━━━━━━\n`;
+  if (mapasFaltantes.length > 0 || mapasDivergentes.length > 0) {
+    texto += `💬 *Ajustes solicitados:*\n`;
+    texto += `Favor providenciar a inclusão dos mapas faltantes e o ajuste dos mapas divergentes acima para que possamos emitir a Nota Fiscal com o total exato de viagens conciliado. Muito obrigado!`;
+  } else {
+    texto += `💬 Fechamento 100% conferido e aprovado para emissão de Nota Fiscal!`;
+  }
 
   return texto;
 }

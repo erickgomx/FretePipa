@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Lock, Delete, ArrowRight, AlertCircle, Waves } from 'lucide-react';
+import { Lock, Delete, ArrowRight, AlertCircle } from 'lucide-react';
 import { db } from '@/db/localDb';
 
 interface PinLockScreenProps {
@@ -21,25 +21,24 @@ export function PinLockScreen({ aoAutenticarSucesso }: PinLockScreenProps) {
 
   const handleDigito = (digito: string) => {
     if (pin.length >= 8 || isVerificando) return;
-    dispararVibracao(25);
+    dispararVibracao(20);
     setErro(null);
     const novoPin = pin + digito;
     setPin(novoPin);
 
-    // Auto-submissão inteligente se atingir 4 dígitos
     if (novoPin.length === 4) {
       submeterPin(novoPin);
     }
   };
 
   const handleApagar = () => {
-    dispararVibracao(25);
+    dispararVibracao(20);
     setPin(prev => prev.slice(0, -1));
     setErro(null);
   };
 
   const handleLimpar = () => {
-    dispararVibracao(35);
+    dispararVibracao(30);
     setPin('');
     setErro(null);
   };
@@ -47,12 +46,11 @@ export function PinLockScreen({ aoAutenticarSucesso }: PinLockScreenProps) {
   const submeterPin = async (pinParaTestar: string = pin) => {
     if (!pinParaTestar.trim() || isVerificando) return;
 
-    dispararVibracao(40);
+    dispararVibracao(35);
     setIsVerificando(true);
     setErro(null);
 
     try {
-      // Se estiver offline, verifica contra o PIN memorizado no celular
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         const pinLocal = typeof window !== 'undefined' ? localStorage.getItem('fretepipa_pin') : null;
         if (pinLocal && pinLocal === pinParaTestar.trim()) {
@@ -74,7 +72,6 @@ export function PinLockScreen({ aoAutenticarSucesso }: PinLockScreenProps) {
         }
       }
 
-      // Validação com o servidor
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 6000);
 
@@ -92,7 +89,6 @@ export function PinLockScreen({ aoAutenticarSucesso }: PinLockScreenProps) {
         throw new Error(data.erro || 'PIN inválido.');
       }
 
-      // Salva no banco local e no localStorage
       if (typeof window !== 'undefined') {
         localStorage.setItem('fretepipa_pin', pinParaTestar.trim());
       }
@@ -104,7 +100,7 @@ export function PinLockScreen({ aoAutenticarSucesso }: PinLockScreenProps) {
 
       aoAutenticarSucesso(pinParaTestar.trim());
     } catch (err: any) {
-      dispararVibracao(150);
+      dispararVibracao(120);
       setErro(err.message || 'PIN incorreto. Tente novamente.');
       setPin('');
     } finally {
@@ -113,123 +109,111 @@ export function PinLockScreen({ aoAutenticarSucesso }: PinLockScreenProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#0A0A0C] flex flex-col justify-between max-w-lg mx-auto p-5 select-none overflow-y-auto">
-      {/* CABEÇALHO COM A LOGO OFICIAL FRETEPIPA */}
-      <div className="text-center pt-4 space-y-3">
-        <div className="relative w-full max-w-[280px] mx-auto rounded-3xl overflow-hidden border border-zinc-800/80 shadow-2xl shadow-emerald-950/20 bg-black/60 aspect-[16/9] flex items-center justify-center">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/logo.jpg"
-            alt="FretePipa — Logo Oficial"
-            className="w-full h-full object-cover"
-          />
-        </div>
-
-        <div>
-          <h1 className="text-2xl font-black tracking-tight leading-none">
-            <span className="text-white">FRETE</span>
-            <span className="text-[#EAB308]">PIPA</span>
-          </h1>
-          <p className="text-[11px] font-bold text-zinc-400 mt-1 uppercase tracking-widest flex items-center justify-center gap-1.5">
-            <span>Transbordo</span>
-            <span className="text-zinc-600">•</span>
-            <span>Auditoria</span>
-            <span className="text-zinc-600">•</span>
-            <span className="text-emerald-400">Pipa RN</span>
-          </p>
-        </div>
-
-        <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-zinc-900/90 border border-zinc-800 rounded-full text-xs text-zinc-400 font-medium">
-          <Lock className="w-3.5 h-3.5 text-[#EAB308]" />
-          <span>Digite o PIN de Acesso Operacional</span>
-        </div>
-      </div>
-
-      {/* INDICADORES DO PIN (DOTS COM CORES DA MARCA) */}
-      <div className="py-2 text-center space-y-2.5">
-        <div className="flex items-center justify-center gap-4">
-          {[0, 1, 2, 3].map(idx => (
-            <div
-              key={idx}
-              className={`w-4 h-4 rounded-full transition-all duration-200 border-2 ${
-                pin.length > idx
-                  ? 'bg-[#EAB308] border-[#EAB308] scale-125 shadow-lg shadow-amber-500/50'
-                  : 'bg-zinc-800 border-zinc-700'
-              }`}
-            />
-          ))}
-        </div>
-
-        {erro && (
-          <div className="text-rose-400 text-xs font-bold flex items-center justify-center gap-1.5 animate-shake">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{erro}</span>
+    <div className="fixed inset-0 z-50 bg-[#09090B] flex items-center justify-center p-4 select-none overflow-y-auto">
+      <div className="w-full max-w-sm bg-[#141417] border border-zinc-800/90 rounded-3xl p-6 space-y-6 shadow-2xl">
+        {/* LOGO E TÍTULO */}
+        <div className="text-center space-y-2.5">
+          <div className="w-16 h-16 mx-auto rounded-2xl overflow-hidden border border-zinc-800 bg-black flex items-center justify-center shadow-md">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/icon.svg" alt="FretePipa" className="w-full h-full object-cover" />
           </div>
-        )}
 
-        {isVerificando && (
-          <p className="text-xs text-[#EAB308] font-bold animate-pulse">
-            Validando credencial...
-          </p>
-        )}
-      </div>
+          <div>
+            <h1 className="text-xl font-black tracking-tight">
+              <span className="text-white">FRETE</span>
+              <span className="text-amber-400">PIPA</span>
+            </h1>
+            <p className="text-xs text-zinc-400 flex items-center justify-center gap-1.5 mt-1">
+              <Lock className="w-3.5 h-3.5 text-amber-400" />
+              <span>Digite o PIN de acesso</span>
+            </p>
+          </div>
+        </div>
 
-      {/* TECLADO NUMÉRICO TÁTIL OUTDOOR */}
-      <div className="w-full max-w-xs mx-auto pb-4 space-y-2.5">
-        <div className="grid grid-cols-3 gap-2.5 text-center">
-          {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(num => (
+        {/* INDICADORES DO PIN */}
+        <div className="text-center space-y-2">
+          <div className="flex items-center justify-center gap-3.5 py-1">
+            {[0, 1, 2, 3].map(idx => (
+              <div
+                key={idx}
+                className={`w-3.5 h-3.5 rounded-full transition-all duration-150 ${
+                  pin.length > idx
+                    ? 'bg-amber-400 scale-110'
+                    : 'bg-zinc-800 border border-zinc-700'
+                }`}
+              />
+            ))}
+          </div>
+
+          {erro && (
+            <div className="text-rose-400 text-xs font-medium flex items-center justify-center gap-1.5">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{erro}</span>
+            </div>
+          )}
+
+          {isVerificando && (
+            <p className="text-xs text-amber-400 font-semibold animate-pulse">
+              Verificando...
+            </p>
+          )}
+        </div>
+
+        {/* TECLADO NUMÉRICO */}
+        <div className="space-y-2.5">
+          <div className="grid grid-cols-3 gap-2 text-center">
+            {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(num => (
+              <button
+                key={num}
+                type="button"
+                disabled={isVerificando}
+                onClick={() => handleDigito(num)}
+                className="h-13 py-3 rounded-xl bg-[#0E0E11] hover:bg-zinc-800 active:bg-zinc-700 border border-zinc-800 text-xl font-bold text-white active:scale-95 transition flex items-center justify-center"
+              >
+                {num}
+              </button>
+            ))}
+
             <button
-              key={num}
               type="button"
               disabled={isVerificando}
-              onClick={() => handleDigito(num)}
-              className="h-14 rounded-2xl bg-[#161619] hover:bg-zinc-800 active:bg-emerald-600/30 border border-[#27272A] text-2xl font-black text-white active:scale-95 transition shadow-md flex items-center justify-center"
+              onClick={handleLimpar}
+              className="py-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-semibold text-zinc-400 active:scale-95 transition flex items-center justify-center"
             >
-              {num}
+              Limpar
             </button>
-          ))}
 
-          {/* LINHA INFERIOR DO TECLADO: LIMPAR, 0, APAGAR */}
-          <button
-            type="button"
-            disabled={isVerificando}
-            onClick={handleLimpar}
-            className="h-14 rounded-2xl bg-zinc-900/60 hover:bg-zinc-800 active:bg-zinc-700 border border-zinc-800 text-xs font-bold text-zinc-400 active:scale-95 transition flex items-center justify-center uppercase"
-          >
-            Limpar
-          </button>
+            <button
+              type="button"
+              disabled={isVerificando}
+              onClick={() => handleDigito('0')}
+              className="py-3 rounded-xl bg-[#0E0E11] hover:bg-zinc-800 active:bg-zinc-700 border border-zinc-800 text-xl font-bold text-white active:scale-95 transition flex items-center justify-center"
+            >
+              0
+            </button>
 
-          <button
-            type="button"
-            disabled={isVerificando}
-            onClick={() => handleDigito('0')}
-            className="h-14 rounded-2xl bg-[#161619] hover:bg-zinc-800 active:bg-emerald-600/30 border border-[#27272A] text-2xl font-black text-white active:scale-95 transition shadow-md flex items-center justify-center"
-          >
-            0
-          </button>
+            <button
+              type="button"
+              disabled={isVerificando}
+              onClick={handleApagar}
+              className="py-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 active:scale-95 transition flex items-center justify-center"
+            >
+              <Delete className="w-5 h-5" />
+            </button>
+          </div>
 
-          <button
-            type="button"
-            disabled={isVerificando}
-            onClick={handleApagar}
-            className="h-14 rounded-2xl bg-zinc-900/60 hover:bg-zinc-800 active:bg-zinc-700 border border-zinc-800 text-zinc-400 active:scale-95 transition flex items-center justify-center"
-          >
-            <Delete className="w-6 h-6" />
-          </button>
+          {pin.length > 0 && pin.length !== 4 && (
+            <button
+              type="button"
+              disabled={isVerificando}
+              onClick={() => submeterPin()}
+              className="w-full h-11 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition"
+            >
+              <span>Entrar</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          )}
         </div>
-
-        {/* BOTÃO MANUAL DE ENTRAR CASO O PIN TENHA MAIS DE 4 DÍGITOS */}
-        {pin.length > 0 && pin.length !== 4 && (
-          <button
-            type="button"
-            disabled={isVerificando}
-            onClick={() => submeterPin()}
-            className="w-full h-12 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm rounded-xl flex items-center justify-center gap-1.5 transition active:scale-95 shadow-md shadow-emerald-950/40"
-          >
-            <span>Acessar FretePipa</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
-        )}
       </div>
     </div>
   );

@@ -7,9 +7,12 @@ import { comprimirImagem } from '@/components/ScannerPromaxModal';
 import {
   gerarTextoContestacaoMapa,
   gerarTextoMapaFaltanteFadel,
+  gerarTextoResultadoConferencia,
   copiarParaAreaDeTransferencia,
   abrirNoWhatsApp,
+  DadosConferenciaExportacao,
 } from '@/services/whatsappExporter';
+import { gerarRelatorioConferenciaPDF } from '@/services/relatorioPdfService';
 import {
   X,
   CheckCircle2,
@@ -26,6 +29,9 @@ import {
   Plus,
   HelpCircle,
   Filter,
+  Printer,
+  FileText,
+  Share2,
 } from 'lucide-react';
 
 interface AuditoriaConferenciaModalProps {
@@ -68,6 +74,7 @@ export function AuditoriaConferenciaModal({
   });
 
   const [copiadoId, setCopiadoId] = useState<string | null>(null);
+  const [copiadoRelatorio, setCopiadoRelatorio] = useState<boolean>(false);
 
   // Estados da conferência inteligente por foto da Planilha Fadel
   const [isLendoPlanilha, setIsLendoPlanilha] = useState<boolean>(false);
@@ -360,42 +367,104 @@ export function AuditoriaConferenciaModal({
     return true;
   });
 
+  // Compila os dados estruturados da auditoria para gerar o relatório (WhatsApp ou PDF)
+  const compilarDadosExportacao = (): DadosConferenciaExportacao => {
+    const mapasFaltantes: DadosConferenciaExportacao['mapasFaltantes'] = [];
+    const mapasDivergentes: DadosConferenciaExportacao['mapasDivergentes'] = [];
+    const mapasConciliados: DadosConferenciaExportacao['mapasConciliados'] = [];
+
+    mapas.forEach(mapa => {
+      const conf = conferencias[mapa.id] || {
+        conferido: false,
+        presenteNaFadel: true,
+        viagensFadel: mapa.quantidadeViagens,
+      };
+
+      if (!conf.presenteNaFadel) {
+        mapasFaltantes.push({
+          mapa,
+          viagensApp: mapa.quantidadeViagens,
+        });
+      } else if (conf.viagensFadel !== mapa.quantidadeViagens) {
+        mapasDivergentes.push({
+          mapa,
+          viagensApp: mapa.quantidadeViagens,
+          viagensFadel: conf.viagensFadel,
+          diferenca: conf.viagensFadel - mapa.quantidadeViagens,
+        });
+      } else {
+        mapasConciliados.push({
+          mapa,
+          viagens: mapa.quantidadeViagens,
+        });
+      }
+    });
+
+    return {
+      quinzena,
+      totalViagensReal,
+      totalViagensFadel,
+      diferencaViagens,
+      diferencaCentavos,
+      mapasFaltantes,
+      mapasDivergentes,
+      mapasExtrasFadel,
+      mapasConciliados,
+    };
+  };
+
+  const handleExportarWhatsApp = () => {
+    dispararVibracao(40);
+    const dados = compilarDadosExportacao();
+    const texto = gerarTextoResultadoConferencia(dados);
+    abrirNoWhatsApp(texto);
+  };
+
+  const handleCopiarWhatsApp = async () => {
+    dispararVibracao(40);
+    const dados = compilarDadosExportacao();
+    const texto = gerarTextoResultadoConferencia(dados);
+    const copiou = await copiarParaAreaDeTransferencia(texto);
+    if (copiou) {
+      setCopiadoRelatorio(true);
+      setTimeout(() => setCopiadoRelatorio(false), 2500);
+    }
+  };
+
+  const handleExportarPdf = () => {
+    dispararVibracao(40);
+    const dados = compilarDadosExportacao();
+    gerarRelatorioConferenciaPDF(dados);
+  };
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150">
-      <div className="bg-[#18181B] border border-[#27272A] w-full max-w-lg rounded-t-3xl sm:rounded-3xl max-h-[94vh] flex flex-col shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="bg-[#141417] border border-zinc-800 w-full max-w-lg sm:max-w-2xl rounded-t-3xl sm:rounded-2xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
         {/* CABEÇALHO */}
-        <div className="bg-[#202025] px-4 py-3.5 border-b border-[#2B2B30] flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="bg-amber-500/15 border border-amber-500/30 text-amber-400 p-2 rounded-xl">
-              <ShieldAlert className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-black text-white">Conferência de Planilha Fadel</h2>
-              <p className="text-[11px] text-zinc-400 font-medium">{quinzena.titulo}</p>
-            </div>
+        <div className="px-4 py-3.5 border-b border-zinc-800 flex items-center justify-between">
+          <div>
+            <h2 className="text-base font-bold text-white">Conferência de Planilha Fadel</h2>
+            <p className="text-xs text-zinc-400">{quinzena.titulo}</p>
           </div>
 
           <button
+            type="button"
             onClick={aoFechar}
-            className="p-2 text-zinc-400 hover:text-white bg-zinc-800 rounded-full transition"
+            className="p-1.5 text-zinc-400 hover:text-white bg-zinc-800/80 rounded-lg transition"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* SEÇÃO IA: CONFERÊNCIA AUTOMÁTICA POR FOTO DA PLANILHA FADEL */}
-        <div className="bg-[#141418] border-b border-[#27272A] p-3.5 space-y-2.5">
+        <div className="bg-[#101013] border-b border-zinc-800 p-3.5 space-y-2.5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-amber-300 uppercase tracking-wide flex items-center gap-1.5">
+            <span className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
               <Sparkles className="w-4 h-4 text-amber-400" />
               <span>Conferir com Foto da Planilha (IA)</span>
             </span>
-            <span className="text-[10px] text-zinc-400 font-mono">
-              Ambev / Fadel
-            </span>
           </div>
 
-          {/* Inputs invisíveis: Câmera Nativa e Seletor de Arquivos (WhatsApp/Galeria) */}
           <input
             ref={fadelCameraInputRef}
             type="file"
@@ -412,25 +481,20 @@ export function AuditoriaConferenciaModal({
             className="hidden"
           />
 
-          {/* Feedback de processamento OCR da Planilha Fadel */}
           {isLendoPlanilha ? (
-            <div className="bg-[#18181D] border border-amber-500/50 rounded-2xl p-3.5 space-y-2 shadow-lg animate-in fade-in">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
+            <div className="bg-[#141417] border border-amber-500/40 rounded-xl p-3 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-white flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-amber-400 animate-spin" />
-                  <span className="text-xs font-bold text-white">Auditando Planilha Fadel</span>
-                </div>
-                <span className="text-xs font-mono font-bold text-amber-400">⏱️ {segundosLendoPlanilha}s</span>
+                  <span>{statusLendoPlanilha}</span>
+                </span>
+                <span className="font-mono font-bold text-amber-400">{segundosLendoPlanilha}s</span>
               </div>
-              <div className="w-full bg-zinc-900 h-2 rounded-full overflow-hidden border border-zinc-800">
+              <div className="w-full bg-zinc-900 h-1.5 rounded-full overflow-hidden">
                 <div
-                  className="bg-gradient-to-r from-amber-500 to-emerald-400 h-full rounded-full transition-all duration-300"
+                  className="bg-emerald-500 h-full rounded-full transition-all duration-300"
                   style={{ width: `${Math.min(100, Math.max(10, progressoLendoPlanilha))}%` }}
                 />
-              </div>
-              <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                <span className="truncate pr-2">{statusLendoPlanilha}</span>
-                <span className="font-mono text-emerald-400 font-bold">{Math.round(progressoLendoPlanilha)}%</span>
               </div>
             </div>
           ) : (
@@ -438,38 +502,38 @@ export function AuditoriaConferenciaModal({
               <button
                 type="button"
                 onClick={() => {
-                  dispararVibracao(35);
+                  dispararVibracao(30);
                   fadelCameraInputRef.current?.click();
                 }}
-                className="py-2.5 px-2 bg-gradient-to-r from-[#CA8A04]/20 to-[#EAB308]/20 hover:from-[#CA8A04]/30 hover:to-[#EAB308]/30 active:scale-95 border border-amber-500/40 rounded-xl text-xs font-bold text-amber-300 flex items-center justify-center gap-1.5 transition shadow-sm"
+                className="py-2.5 px-3 bg-amber-500 hover:bg-amber-400 text-black rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition"
               >
-                <Camera className="w-4 h-4 text-amber-400" />
-                <span>Fotografar Planilha</span>
+                <Camera className="w-4 h-4" />
+                <span>Câmera</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => {
-                  dispararVibracao(35);
+                  dispararVibracao(30);
                   fadelGaleriaInputRef.current?.click();
                 }}
-                className="py-2.5 px-2 bg-zinc-800/80 hover:bg-zinc-700/80 active:scale-95 border border-zinc-700 rounded-xl text-xs font-bold text-zinc-200 flex items-center justify-center gap-1.5 transition shadow-sm"
+                className="py-2.5 px-3 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 rounded-xl text-xs font-semibold text-zinc-200 flex items-center justify-center gap-1.5 transition"
               >
                 <ImageIcon className="w-4 h-4 text-emerald-400" />
-                <span>Foto do WhatsApp</span>
+                <span>Galeria / WhatsApp</span>
               </button>
             </div>
           )}
 
           {sucessoConferenciaMsg && (
-            <div className="p-2.5 bg-emerald-950/60 border border-emerald-700 rounded-xl text-xs text-emerald-300 flex items-center gap-2 font-medium animate-in fade-in">
+            <div className="p-2.5 bg-emerald-950/60 border border-emerald-800 rounded-xl text-xs text-emerald-300 flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
               <span>{sucessoConferenciaMsg}</span>
             </div>
           )}
 
           {erroConferencia && (
-            <div className="p-2.5 bg-rose-950/60 border border-rose-800 rounded-xl text-xs text-rose-300 flex items-center gap-2 font-medium animate-in fade-in">
+            <div className="p-2.5 bg-rose-950/60 border border-rose-800 rounded-xl text-xs text-rose-300 flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
               <span>{erroConferencia}</span>
             </div>
@@ -539,6 +603,55 @@ export function AuditoriaConferenciaModal({
               </span>
             </div>
           )}
+
+          {/* BARRA DE EXPORTAÇÃO DA CONFERÊNCIA (WHATSAPP & PDF) */}
+          <div className="bg-[#18181D] border border-zinc-800/90 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+            <div className="flex items-center gap-1.5 text-xs text-zinc-300 font-bold">
+              <FileText className="w-4 h-4 text-emerald-400" />
+              <span>Exportar Laudo:</span>
+            </div>
+
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={handleExportarWhatsApp}
+                className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 transition shadow-sm"
+                title="Abrir WhatsApp com o relatório completo de conferência"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>WhatsApp</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExportarPdf}
+                className="px-2.5 py-1.5 bg-rose-700 hover:bg-rose-600 active:bg-rose-800 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 transition shadow-sm"
+                title="Imprimir ou Salvar Relatório em PDF"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Salvar em PDF</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCopiarWhatsApp}
+                className="px-2.5 py-1.5 bg-zinc-800 hover:bg-zinc-700 active:bg-zinc-600 border border-zinc-700 text-zinc-200 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition"
+                title="Copiar texto da conferência para área de transferência"
+              >
+                {copiadoRelatorio ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    <span className="text-emerald-400 font-bold">Copiado!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5 text-zinc-400" />
+                    <span>Copiar</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
 
           {/* ABAS DE FILTRO RÁPIDO */}
           <div className="flex items-center gap-1.5 overflow-x-auto pt-1 no-scrollbar text-xs">
@@ -801,14 +914,32 @@ export function AuditoriaConferenciaModal({
           )}
         </div>
 
-        {/* RODAPÉ DO MODAL */}
-        <div className="bg-[#202025] p-3 border-t border-[#2B2B30]">
+        {/* RODAPÉ DO MODAL COM EXPORTAÇÃO E FECHAMENTO */}
+        <div className="bg-[#18181C] p-3 border-t border-[#27272A] flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportarWhatsApp}
+            className="flex-1 min-h-[46px] bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition shadow-sm"
+          >
+            <Send className="w-4 h-4" />
+            <span>WhatsApp</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportarPdf}
+            className="flex-1 min-h-[46px] bg-zinc-800 hover:bg-zinc-700 active:bg-zinc-600 border border-zinc-700 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition shadow-sm"
+          >
+            <Printer className="w-4 h-4 text-rose-400" />
+            <span>Salvar PDF</span>
+          </button>
+
           <button
             type="button"
             onClick={aoFechar}
-            className="w-full min-h-[50px] bg-zinc-800 hover:bg-zinc-700 active:bg-zinc-600 text-white font-bold text-sm rounded-xl transition"
+            className="px-4 min-h-[46px] bg-zinc-900 hover:bg-zinc-800 text-zinc-300 font-bold text-xs rounded-xl transition border border-zinc-800"
           >
-            Concluir Conferência
+            Concluir
           </button>
         </div>
       </div>

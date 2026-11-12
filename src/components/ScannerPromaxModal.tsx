@@ -774,29 +774,25 @@ export function ScannerPromaxModal({
   const totalForaPipa = itensEntregas.length - totalPipa;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150">
-      <div className="bg-[#18181B] border border-[#27272A] w-full max-w-lg rounded-t-3xl sm:rounded-3xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="bg-[#141417] border border-zinc-800 w-full max-w-lg sm:max-w-2xl rounded-t-3xl sm:rounded-2xl max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
         {/* CABEÇALHO */}
-        <div className="bg-[#202025] px-4 py-3.5 border-b border-[#2B2B30] flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 p-2 rounded-xl">
-              <Camera className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-black text-white">
-                {etapa === 'captura' ? 'Escanear Folha Promax (OCR)' : `Revisar Mapa ${numeroMapa}`}
-              </h2>
-              <p className="text-[11px] text-zinc-400 font-medium">
-                {etapa === 'captura'
-                  ? 'Fotografe a Relação de Entregas da Ambev'
-                  : 'Filtro automático de Pipa + Sugestão de viagens'}
-              </p>
-            </div>
+        <div className="px-4 py-3.5 border-b border-zinc-800 flex items-center justify-between">
+          <div>
+            <h2 className="text-base font-bold text-white">
+              {etapa === 'captura' ? 'Escanear Folha da Ambev' : `Revisar Mapa ${numeroMapa}`}
+            </h2>
+            <p className="text-xs text-zinc-400">
+              {etapa === 'captura'
+                ? 'Envie as fotos da relação de entregas para leitura automática'
+                : 'Confirme as viagens e os clientes de Pipa'}
+            </p>
           </div>
 
           <button
+            type="button"
             onClick={aoFechar}
-            className="p-2 text-zinc-400 hover:text-white bg-zinc-800 rounded-full transition"
+            className="p-1.5 text-zinc-400 hover:text-white bg-zinc-800/80 rounded-lg transition"
           >
             <X className="w-5 h-5" />
           </button>
