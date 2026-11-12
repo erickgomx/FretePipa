@@ -52,23 +52,21 @@ export function extractJsonFromText(rawText: string): any {
   try {
     return JSON.parse(limpo);
   } catch (errJson) {
-    // Tenta uma limpeza adicional contra quebras e caracteres de controle
     try {
       const sanitized = limpo.replace(/[\u0000-\u001F\u007F-\u009F]/g, '');
       return JSON.parse(sanitized);
     } catch {
-      throw new Error(`Falha ao decodificar resposta JSON do Gemini: ${(errJson as Error)?.message}`);
+      throw new Error(`Falha ao decodificar JSON do Gemini: ${(errJson as Error)?.message}`);
     }
   }
 }
 
 /**
- * Executa OCR multimodal com alta resiliência e fail-safe:
- * 1. Tenta Interactions API com gemini-3.8-flash (recomendação oficial do Google).
- * 2. Tenta Interactions API com gemini-3.5-flash-lite (ultra-rápido).
- * 3. Fallback: Tenta models.generateContent com gemini-3.8-flash.
- * 4. Fallback: Tenta models.generateContent com gemini-3.5-flash-lite.
- * NUNCA utiliza modelos legados/deprecados (gemini-2.0-*, gemini-2.5-*, gemini-1.5-*).
+ * Executa OCR multimodal com foco em MÁXIMA VELOCIDADE e BAIXA LATÊNCIA:
+ * 1. Prioridade Absoluta: models.generateContent com 'gemini-3.5-flash-lite' (tempo de resposta: ~2 a 4 segundos).
+ *    Configura thinkingLevel: 'minimal' para desligar o raciocínio estendido pesado.
+ * 2. Fallback: models.generateContent com 'gemini-3.8-flash'.
+ * 3. Fallback de Segurança: Interactions API com 'gemini-3.5-flash-lite'.
  */
 export async function runGeminiMultimodalOcr({
   apiKey,
@@ -84,15 +82,88 @@ export async function runGeminiMultimodalOcr({
   const ai = new GoogleGenAI({ apiKey });
   const parsedImages = parseBase64Images(imagensBase64);
 
-  // Modelos suportados oficialmente pela API ativa
-  const modelosAtivos = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+  const inlineParts = parsedImages.map(img => ({
+    inlineData: {
+      mimeType: img.mimeType,
+      data: img.cleanBase64,
+    },
+  }));
 
   let ultimoErro: any = null;
 
-  // 1ª Estratégia: Interactions API (recomendada oficialmente pelo Google)
-  for (const modelo of modelosAtivos) {
+  // 1ª ESTRATÉGIA (ULTRA-RÁPIDA): models.generateContent com gemini-3.5-flash-lite (prioridade máxima)
+  const modelosPrioritarios = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
+
+  for (const modelo of modelosPrioritarios) {
+    // Tentativa A: com thinkingLevel minimal (desliga o thinking demorado para OCR instantâneo)
     try {
-      // Monta input estruturado do Interactions API
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 28000);
+
+      const response = await ai.models.generateContent({
+        model: modelo,
+        contents: [
+          {
+            role: 'user',
+            parts: [...inlineParts, { text: promptText }],
+          },
+        ],
+        config: {
+          systemInstruction: systemPrompt,
+          responseMimeType: 'application/json',
+          temperature: 0.1,
+          thinkingConfig: { thinkingLevel: 'minimal' as any },
+          abortSignal: controller.signal,
+        },
+      });
+
+      clearTimeout(timeoutId);
+
+      const text = response?.text;
+      if (text) {
+        return extractJsonFromText(text);
+      }
+    } catch (err: any) {
+      console.warn(`[Gemini OCR Rápido] Falha no modelo ${modelo} (com minimal thinking):`, err?.message || err);
+      ultimoErro = err;
+
+      // Se foi erro de parâmetro no thinkingConfig, tenta sem ele rapidamente
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 28000);
+
+        const responseSemThinking = await ai.models.generateContent({
+          model: modelo,
+          contents: [
+            {
+              role: 'user',
+              parts: [...inlineParts, { text: promptText }],
+            },
+          ],
+          config: {
+            systemInstruction: systemPrompt,
+            responseMimeType: 'application/json',
+            temperature: 0.1,
+            abortSignal: controller.signal,
+          },
+        });
+
+        clearTimeout(timeoutId);
+
+        const text = responseSemThinking?.text;
+        if (text) {
+          return extractJsonFromText(text);
+        }
+      } catch (errSem: any) {
+        console.warn(`[Gemini OCR Rápido] Falha no modelo ${modelo} (sem thinking):`, errSem?.message || errSem);
+        ultimoErro = errSem;
+      }
+    }
+  }
+
+  // 2ª ESTRATÉGIA (FALLBACK): Interactions API (se models.generateContent falhar em ambos)
+  for (const modelo of ['gemini-3.5-flash-lite', 'gemini-3.8-flash']) {
+    try {
       const inputItems: any[] = [
         ...parsedImages.map(img => ({
           type: 'image' as const,
@@ -116,47 +187,13 @@ export async function runGeminiMultimodalOcr({
       if (outputText) {
         return extractJsonFromText(outputText);
       }
-    } catch (err: any) {
-      console.warn(`[Gemini OCR] Interactions API falhou para modelo ${modelo}:`, err?.message || err);
-      ultimoErro = err;
+    } catch (errInter: any) {
+      console.warn(`[Gemini OCR] Interactions API fallback falhou para modelo ${modelo}:`, errInter?.message || errInter);
+      ultimoErro = errInter;
     }
   }
 
-  // 2ª Estratégia: models.generateContent (compatibilidade direta do SDK)
-  const inlineParts = parsedImages.map(img => ({
-    inlineData: {
-      mimeType: img.mimeType,
-      data: img.cleanBase64,
-    },
-  }));
-
-  for (const modelo of modelosAtivos) {
-    try {
-      const response = await ai.models.generateContent({
-        model: modelo,
-        contents: [
-          {
-            role: 'user',
-            parts: [...inlineParts, { text: promptText }],
-          },
-        ],
-        config: {
-          systemInstruction: systemPrompt,
-          responseMimeType: 'application/json',
-        },
-      });
-
-      const text = response?.text;
-      if (text) {
-        return extractJsonFromText(text);
-      }
-    } catch (err: any) {
-      console.warn(`[Gemini OCR] generateContent falhou para modelo ${modelo}:`, err?.message || err);
-      ultimoErro = err;
-    }
-  }
-
-  // Se todas as tentativas falharam
+  // Formata erro amigável caso tudo falhe
   let msgFinal = ultimoErro?.message || 'Falha ao processar imagens com a IA do Gemini.';
   try {
     if (typeof msgFinal === 'string' && msgFinal.trim().startsWith('{')) {

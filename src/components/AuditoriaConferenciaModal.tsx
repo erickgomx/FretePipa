@@ -150,9 +150,20 @@ export function AuditoriaConferenciaModal({
 
       clearTimeout(timeoutId);
 
-      const json = await res.json();
-      if (!res.ok || !json.sucesso) {
-        throw new Error(json.erro || 'Falha na leitura automática da planilha Fadel.');
+      let json: any = null;
+      try {
+        const textResp = await res.text();
+        json = JSON.parse(textResp);
+      } catch {
+        throw new Error(
+          res.status === 504
+            ? 'O servidor atingiu o tempo limite. Tente tirar uma foto mais nítida e próxima da tabela.'
+            : `Erro no servidor (${res.status}). Tente novamente.`
+        );
+      }
+
+      if (!res.ok || !json?.sucesso) {
+        throw new Error(json?.erro || `Falha na leitura automática (${res.status}).`);
       }
 
       const linhas = json.dados?.linhas || [];
