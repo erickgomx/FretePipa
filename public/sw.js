@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fretepipa-v1';
+const CACHE_NAME = 'fretepipa-v3';
 const ASSETS_PARA_CACHE = [
   '/',
   '/quinzenas',

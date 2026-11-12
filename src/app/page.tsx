@@ -272,17 +272,15 @@ export default function CadernoPage() {
       <input
         ref={cameraInputRef}
         type="file"
-        accept="image/*,image/jpeg,image/png,image/webp,image/heic,image/heif"
+        accept="image/*"
         capture="environment"
-        multiple
         onChange={handleFotoCameraInicial}
         className="hidden"
       />
       <input
         ref={galeriaInputRef}
         type="file"
-        accept="image/*,image/jpeg,image/png,image/webp,image/heic,image/heif"
-        multiple
+        accept="image/*"
         onChange={handleFotoCameraInicial}
         className="hidden"
       />

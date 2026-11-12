@@ -11,6 +11,7 @@ export function PwaRegister() {
         .register('/sw.js')
         .then(reg => {
           console.info('[PWA] Service Worker registrado com escopo:', reg.scope);
+          reg.update().catch(() => {});
         })
         .catch(err => {
           console.warn('[PWA] Falha ao registrar Service Worker:', err);

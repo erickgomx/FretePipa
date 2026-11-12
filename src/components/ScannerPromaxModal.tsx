@@ -21,6 +21,7 @@ import {
   Trash2,
   UserPlus,
   Image as ImageIcon,
+  Clipboard,
 } from 'lucide-react';
 import { analisarPertenceAPipa, ResultadoFiltroPipa } from '@/services/filtroPipaService';
 import { criarMapa, formatarDataISO, obterTarifaPadrao, obterUltimoMotorista } from '@/services/mapaService';
@@ -44,20 +45,30 @@ interface ItemEntregaProcessado {
   selecionado: boolean;
 }
 
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunkSize = 8192;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode.apply(null, chunk as unknown as number[]);
+  }
+  return btoa(binary);
+}
+
 /**
- * Comprime uma imagem via HTML5 Canvas otimizada para OCR de alta velocidade (1280px, JPEG qualidade 0.74)
- * Utiliza sistema resiliente de 3 camadas: createImageBitmap -> URL.createObjectURL -> FileReader.
- * Nunca trava ou rejeita imagens válidas da galeria ou WhatsApp.
+ * Compacta e converte qualquer imagem/blob (da câmera, galeria ou WhatsApp)
+ * em Base64 com suporte total a Scoped Storage do Android e sem travar memória.
  */
-export const comprimirImagem = async (file: File): Promise<string> => {
-  if (!file || file.size === 0) {
-    throw new Error('Arquivo de imagem inválido ou vazio.');
+export const comprimirImagem = async (file: File | Blob): Promise<string> => {
+  if (!file) {
+    throw new Error('Nenhum arquivo fornecido.');
   }
 
   const maxDim = 1280;
   const qualidade = 0.74;
 
-  // 1. Tenta caminho nativo com createImageBitmap (ultra-rápido, respeita EXIF e não estoura memória)
+  // 1. Tenta caminho nativo com createImageBitmap (ultra-rápido, respeita EXIF)
   if (typeof window !== 'undefined' && 'createImageBitmap' in window) {
     try {
       const bitmap = await createImageBitmap(file);
@@ -136,58 +147,76 @@ export const comprimirImagem = async (file: File): Promise<string> => {
       });
       return dataUrl;
     } catch (objUrlErr) {
-      console.warn('[comprimirImagem] URL.createObjectURL falhou, tentando fallback FileReader:', objUrlErr);
+      console.warn('[comprimirImagem] URL.createObjectURL falhou, tentando fallback ArrayBuffer:', objUrlErr);
     }
   }
 
-  // 3. Fallback final resiliente com FileReader (sempre lê o arquivo e nunca bloqueia o operador)
+  // 3. Fallback infalível com file.arrayBuffer() (lê direto do stream do Android ignorando size 0 virtual)
+  try {
+    if (typeof file.arrayBuffer === 'function') {
+      const buffer = await file.arrayBuffer();
+      if (buffer && buffer.byteLength > 0) {
+        // Tenta desenhar o buffer no canvas se conseguir criar Blob
+        try {
+          const blobFromBuffer = new Blob([buffer], { type: file.type || 'image/jpeg' });
+          const objectUrl = URL.createObjectURL(blobFromBuffer);
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => {
+              URL.revokeObjectURL(objectUrl);
+              const canvas = document.createElement('canvas');
+              let largura = img.width;
+              let altura = img.height;
+              if (largura > maxDim || altura > maxDim) {
+                if (largura > altura) {
+                  altura = Math.round((altura * maxDim) / largura);
+                  largura = maxDim;
+                } else {
+                  largura = Math.round((largura * maxDim) / altura);
+                  altura = maxDim;
+                }
+              }
+              canvas.width = largura;
+              canvas.height = altura;
+              const ctx = canvas.getContext('2d');
+              if (ctx) {
+                ctx.drawImage(img, 0, 0, largura, altura);
+                resolve(canvas.toDataURL('image/jpeg', qualidade));
+              } else {
+                resolve(img.src);
+              }
+            };
+            img.onerror = () => {
+              URL.revokeObjectURL(objectUrl);
+              reject(new Error('Canvas decode error'));
+            };
+            img.src = objectUrl;
+          });
+          return dataUrl;
+        } catch {
+          // Se o canvas falhar, retorna o base64 puro do buffer
+          const base64 = arrayBufferToBase64(buffer);
+          const mime = file.type || 'image/jpeg';
+          return `data:${mime};base64,${base64}`;
+        }
+      }
+    }
+  } catch (bufErr) {
+    console.warn('[comprimirImagem] arrayBuffer falhou, tentando FileReader:', bufErr);
+  }
+
+  // 4. Fallback final com FileReader
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = event => {
       const result = event.target?.result as string;
-      if (!result) {
-        reject(new Error('Falha ao ler o conteúdo da imagem.'));
-        return;
-      }
-      try {
-        const img = new Image();
-        img.onload = () => {
-          try {
-            const canvas = document.createElement('canvas');
-            let largura = img.width;
-            let altura = img.height;
-            if (largura > maxDim || altura > maxDim) {
-              if (largura > altura) {
-                altura = Math.round((altura * maxDim) / largura);
-                largura = maxDim;
-              } else {
-                largura = Math.round((largura * maxDim) / altura);
-                altura = maxDim;
-              }
-            }
-            canvas.width = largura;
-            canvas.height = altura;
-            const ctx = canvas.getContext('2d');
-            if (!ctx) {
-              resolve(result);
-              return;
-            }
-            ctx.drawImage(img, 0, 0, largura, altura);
-            resolve(canvas.toDataURL('image/jpeg', qualidade));
-          } catch {
-            resolve(result);
-          }
-        };
-        img.onerror = () => {
-          // Mesmo se falhar no canvas, passa o base64 para a IA tentar ler
-          resolve(result);
-        };
-        img.src = result;
-      } catch {
+      if (result) {
         resolve(result);
+      } else {
+        reject(new Error('Arquivo sem conteúdo legível.'));
       }
     };
-    reader.onerror = () => reject(new Error('Não foi possível ler o arquivo da galeria.'));
+    reader.onerror = () => reject(new Error('Não foi possível ler o arquivo.'));
     reader.readAsDataURL(file);
   });
 };
@@ -244,6 +273,68 @@ export function ScannerPromaxModal({
       navigator.vibrate(duracao);
     }
   };
+
+  /**
+   * Permite colar imagem diretamente da área de transferência (Copiar do WhatsApp -> Colar no App)
+   */
+  const handleColarImagem = async () => {
+    dispararVibracao(30);
+    setErro(null);
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.read) {
+        const clipboardItems = await navigator.clipboard.read();
+        const novas: string[] = [];
+        for (const item of clipboardItems) {
+          const imageType = item.types.find(t => t.startsWith('image/'));
+          if (imageType) {
+            const blob = await item.getType(imageType);
+            const base64 = await comprimirImagem(blob);
+            if (base64) novas.push(base64);
+          }
+        }
+        if (novas.length > 0) {
+          setFotosBase64(prev => [...prev, ...novas].slice(0, 10));
+          setSucessoAviso(`${novas.length} imagem colada com sucesso!`);
+          setTimeout(() => setSucessoAviso(null), 3000);
+          return;
+        }
+      }
+      setErro('Nenhuma imagem encontrada na área de transferência. Copie a foto no WhatsApp (toque e segure na foto > Copiar) e clique em Colar.');
+    } catch {
+      setErro('Para colar uma foto recebida, copie a foto no WhatsApp, depois toque no botão ou selecione diretamente pela Galeria.');
+    }
+  };
+
+  // Suporte a colar via Ctrl+V ou toque prolongado
+  useEffect(() => {
+    const handlePaste = async (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      const novas: string[] = [];
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type.startsWith('image/')) {
+          const file = items[i].getAsFile();
+          if (file) {
+            try {
+              const base64 = await comprimirImagem(file);
+              if (base64) novas.push(base64);
+            } catch (err) {
+              console.warn('Erro ao processar imagem colada:', err);
+            }
+          }
+        }
+      }
+      if (novas.length > 0) {
+        dispararVibracao(35);
+        setFotosBase64(prev => [...prev, ...novas].slice(0, 10));
+        setSucessoAviso(`${novas.length} imagem colada com sucesso!`);
+        setTimeout(() => setSucessoAviso(null), 3000);
+      }
+    };
+
+    window.addEventListener('paste', handlePaste);
+    return () => window.removeEventListener('paste', handlePaste);
+  }, []);
 
   /**
    * Trata seleção de fotos (permite até 10 folhas do mesmo mapa)
@@ -725,17 +816,15 @@ export function ScannerPromaxModal({
             <input
               ref={cameraInputRef}
               type="file"
-              accept="image/*,image/jpeg,image/png,image/webp,image/heic,image/heif"
+              accept="image/*"
               capture="environment"
-              multiple
               onChange={handleSelecionarArquivos}
               className="hidden"
             />
             <input
               ref={galeriaInputRef}
               type="file"
-              accept="image/*,image/jpeg,image/png,image/webp,image/heic,image/heif"
-              multiple
+              accept="image/*"
               onChange={handleSelecionarArquivos}
               className="hidden"
             />
@@ -790,7 +879,7 @@ export function ScannerPromaxModal({
                     Você pode fotografar a folha física com a câmera ou enviar a foto que recebeu no WhatsApp / Galeria.
                   </p>
                 </div>
-                <div className="grid grid-cols-2 gap-2.5 pt-1 max-w-sm mx-auto">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 max-w-md mx-auto">
                   <button
                     type="button"
                     onClick={() => {
@@ -800,7 +889,7 @@ export function ScannerPromaxModal({
                     className="flex items-center justify-center gap-1.5 py-3 px-3 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-xs font-bold rounded-xl shadow-lg transition"
                   >
                     <Camera className="w-4 h-4" />
-                    <span>Tirar Foto (Câmera)</span>
+                    <span>Tirar Foto</span>
                   </button>
                   <button
                     type="button"
@@ -811,7 +900,15 @@ export function ScannerPromaxModal({
                     className="flex items-center justify-center gap-1.5 py-3 px-3 bg-[#202026] hover:bg-[#282830] active:scale-95 text-amber-300 border border-zinc-700 text-xs font-bold rounded-xl shadow-lg transition"
                   >
                     <ImageIcon className="w-4 h-4 text-amber-400" />
-                    <span>Foto do WhatsApp</span>
+                    <span>Galeria / WhatsApp</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleColarImagem}
+                    className="flex items-center justify-center gap-1.5 py-3 px-3 bg-zinc-800 hover:bg-zinc-700 active:scale-95 text-zinc-200 border border-zinc-700 text-xs font-bold rounded-xl shadow-lg transition"
+                  >
+                    <Clipboard className="w-4 h-4 text-emerald-400" />
+                    <span>Colar Foto</span>
                   </button>
                 </div>
               </div>
@@ -874,7 +971,7 @@ export function ScannerPromaxModal({
                             dispararVibracao(30);
                             cameraInputRef.current?.click();
                           }}
-                          className="w-full py-2 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-bold text-[11px] rounded-lg border border-amber-500/30 flex items-center justify-center gap-1 transition active:scale-95"
+                          className="w-full py-1.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-bold text-[11px] rounded-lg border border-amber-500/30 flex items-center justify-center gap-1 transition active:scale-95"
                         >
                           <Camera className="w-3.5 h-3.5" />
                           <span>Câmera</span>
@@ -885,10 +982,18 @@ export function ScannerPromaxModal({
                             dispararVibracao(30);
                             galeriaInputRef.current?.click();
                           }}
-                          className="w-full py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold text-[11px] rounded-lg border border-zinc-700 flex items-center justify-center gap-1 transition active:scale-95"
+                          className="w-full py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold text-[11px] rounded-lg border border-zinc-700 flex items-center justify-center gap-1 transition active:scale-95"
                         >
                           <ImageIcon className="w-3.5 h-3.5 text-emerald-400" />
-                          <span>WhatsApp</span>
+                          <span>Galeria</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleColarImagem}
+                          className="w-full py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-bold text-[11px] rounded-lg border border-zinc-700 flex items-center justify-center gap-1 transition active:scale-95"
+                        >
+                          <Clipboard className="w-3.5 h-3.5 text-blue-400" />
+                          <span>Colar</span>
                         </button>
                       </div>
                     </div>
