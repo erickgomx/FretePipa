@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenAI, Type } from '@google/genai';
 import { z } from 'zod';
 
+export const maxDuration = 60; // Permite até 60s no Vercel (evita encerramento abrupto em conexões lentas ou folhas múltiplas)
+export const dynamic = 'force-dynamic';
+
 const OcrRequestSchema = z.object({
   imagensBase64: z.array(z.string().min(10)).min(1).max(10),
 });
@@ -76,51 +79,81 @@ REGRAS DE LEITURA PARA MÚLTIPLAS FOLHAS:
 
     const promptText = 'Analise a imagem da folha Promax anexa e extraia todos os dados de entregas conforme as regras.';
 
-    // Invoca Gemini Vision (gemini-3.8-flash com fallbacks modernos) com Structured Outputs JSON
-    const modelCandidates = ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'];
+    // Invoca Gemini Vision priorizando modelos rápidos com latência ultra-baixa e Structured Outputs JSON
+    const modelCandidates = [
+      'gemini-2.5-flash',
+      'gemini-2.0-flash',
+      'gemini-2.5-flash-lite',
+      'gemini-1.5-flash',
+      'gemini-3.8-flash',
+      'gemini-3.5-flash-lite',
+    ];
+
+    const responseSchema = {
+      type: Type.OBJECT,
+      properties: {
+        numeroMapa: { type: Type.STRING },
+        placaVeiculo: { type: Type.STRING },
+        dataFolha: { type: Type.STRING },
+        pesoTotalFolhaKg: { type: Type.NUMBER },
+        entregas: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              codigoCliente: { type: Type.STRING },
+              nomeCliente: { type: Type.STRING },
+              endereco: { type: Type.STRING },
+              bairro: { type: Type.STRING },
+              pesoKg: { type: Type.NUMBER },
+              temRetornavel: { type: Type.BOOLEAN },
+            },
+            required: ['codigoCliente', 'nomeCliente', 'endereco', 'bairro', 'temRetornavel'],
+          },
+        },
+      },
+      required: ['numeroMapa', 'entregas'],
+    };
+
     let response: any = null;
     let ultimoErro: any = null;
 
     for (const modelName of modelCandidates) {
       try {
-        response = await ai.models.generateContent({
-          model: modelName,
-          contents: [
-            {
-              role: 'user',
-              parts: [...inlineParts, { text: promptText }],
-            },
-          ],
-          config: {
-            systemInstruction: systemPrompt,
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                numeroMapa: { type: Type.STRING },
-                placaVeiculo: { type: Type.STRING },
-                dataFolha: { type: Type.STRING },
-                pesoTotalFolhaKg: { type: Type.NUMBER },
-                entregas: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      codigoCliente: { type: Type.STRING },
-                      nomeCliente: { type: Type.STRING },
-                      endereco: { type: Type.STRING },
-                      bairro: { type: Type.STRING },
-                      pesoKg: { type: Type.NUMBER },
-                      temRetornavel: { type: Type.BOOLEAN },
-                    },
-                    required: ['codigoCliente', 'nomeCliente', 'endereco', 'bairro', 'temRetornavel'],
-                  },
-                },
+        // Tenta desativar thinkingBudget (0 = desativa raciocínio longo desnecessário no OCR, respondendo na hora)
+        try {
+          response = await ai.models.generateContent({
+            model: modelName,
+            contents: [
+              {
+                role: 'user',
+                parts: [...inlineParts, { text: promptText }],
               },
-              required: ['numeroMapa', 'entregas'],
+            ],
+            config: {
+              systemInstruction: systemPrompt,
+              responseMimeType: 'application/json',
+              responseSchema,
+              thinkingConfig: { thinkingBudget: 0 },
             },
-          },
-        });
+          });
+        } catch (errThinking) {
+          // Se o modelo não aceitar thinkingConfig (ex: 1.5-flash ou 2.0-flash), tenta sem o parâmetro
+          response = await ai.models.generateContent({
+            model: modelName,
+            contents: [
+              {
+                role: 'user',
+                parts: [...inlineParts, { text: promptText }],
+              },
+            ],
+            config: {
+              systemInstruction: systemPrompt,
+              responseMimeType: 'application/json',
+              responseSchema,
+            },
+          });
+        }
 
         if (response && response.text) {
           break;
