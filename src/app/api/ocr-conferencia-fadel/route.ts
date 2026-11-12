@@ -89,11 +89,11 @@ REGRAS DE LEITURA E AUDITORIA MATEMÁTICA:
 
     const promptText = 'Analise a imagem da planilha/fechamento da Fadel e extraia todos os mapas com as respectivas viagens lançadas em formato JSON.';
 
-    // Invoca Gemini Vision priorizando gemini-2.0-flash (ultra-rápido, ~2 a 4s) com fallback para 1.5-flash e 3.8-flash
+    // Força o uso do gemini-3.5-flash-lite (ultra-rápido, 1M context, menor latência)
     const modelCandidates = [
-      'gemini-2.0-flash',
-      'gemini-1.5-flash',
+      'gemini-3.5-flash-lite',
       'gemini-3.8-flash',
+      'gemini-2.0-flash',
     ];
 
     let response: any = null;
