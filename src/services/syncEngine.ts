@@ -318,8 +318,23 @@ export async function restaurarDadosDaNuvem(): Promise<ResultadoSincronizacao> {
 
       for (const c of clientes || []) {
         const local = await db.catalogoClientes.get(c.codigo);
-        if (!local || c.atualizadoEm >= local.atualizadoEm) {
+        if (!local) {
           await db.catalogoClientes.put({ ...c, sincronizado: true });
+        } else {
+          const maisNovo = c.atualizadoEm >= local.atualizadoEm ? c : local;
+          const ehGenerico = (n?: string) =>
+            !n || /^(CLIENTE|PDV)\s*\d*$/i.test(n.trim()) || /^PONTO DE VENDA$/i.test(n.trim());
+          const nomeFinal =
+            !ehGenerico(c.nome) && ehGenerico(local.nome)
+              ? c.nome
+              : !ehGenerico(local.nome) && ehGenerico(c.nome)
+              ? local.nome
+              : maisNovo.nome;
+          await db.catalogoClientes.put({
+            ...maisNovo,
+            nome: nomeFinal,
+            sincronizado: true,
+          });
         }
       }
     });

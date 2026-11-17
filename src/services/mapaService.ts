@@ -10,6 +10,7 @@ import {
 } from '@/types/domain';
 import { db } from '@/db/localDb';
 import { agendarSincronizacaoSilenciosa } from '@/services/syncEngine';
+import { escolherMelhorNomeCliente, ehNomeGenericoCliente } from '@/services/clienteMergeService';
 
 // Geração de UUID compatível com browsers e node
 function gerarUUID(): string {
@@ -335,20 +336,28 @@ export async function criarMapa(dados: DadosCriacaoMapa): Promise<MapaEntrega> {
       atualizadoEm: Date.now(),
     });
 
-    // 3. Atualiza frequência dos clientes conhecidos ou cadastra novos
+    // 3. Atualiza frequência e mescla nome/endereço real dos clientes conhecidos ou cadastra novos
     for (const codigo of novoMapa.codigosClientes) {
       const clienteExistente = await db.catalogoClientes.get(codigo);
+      const detalhe = novoMapa.clientesDetalhados?.find(c => c.codigo === codigo);
       if (clienteExistente) {
+        const nomeMelhorado = escolherMelhorNomeCliente(clienteExistente.nome, detalhe?.nome, codigo);
+        const nomeMudou =
+          ehNomeGenericoCliente(clienteExistente.nome) && !ehNomeGenericoCliente(nomeMelhorado);
         await db.catalogoClientes.update(codigo, {
+          ...(nomeMudou ? { nome: nomeMelhorado } : {}),
+          ...(detalhe?.endereco && !clienteExistente.endereco ? { endereco: detalhe.endereco } : {}),
+          ...(detalhe?.bairro && (!clienteExistente.bairro || clienteExistente.bairro === 'PIPA')
+            ? { bairro: detalhe.bairro }
+            : {}),
           frequenciaUso: (clienteExistente.frequenciaUso || 0) + 1,
+          ...(nomeMudou ? { sincronizado: false } : {}),
           atualizadoEm: Date.now(),
         });
       } else {
-        // Encontra detalhes se fornecidos
-        const detalhe = novoMapa.clientesDetalhados?.find(c => c.codigo === codigo);
         await db.catalogoClientes.put({
           codigo,
-          nome: detalhe?.nome || `Cliente ${codigo}`,
+          nome: escolherMelhorNomeCliente(undefined, detalhe?.nome, codigo),
           endereco: detalhe?.endereco || 'Praia da Pipa',
           bairro: detalhe?.bairro || 'PIPA',
           pertenceAPipa: true,

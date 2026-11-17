@@ -6,6 +6,7 @@ import { db } from '@/db/localDb';
 import { CatalogoCliente } from '@/types/domain';
 import { FormularioClienteModal } from '@/components/FormularioClienteModal';
 import { sincronizarComNuvem, agendarSincronizacaoSilenciosa } from '@/services/syncEngine';
+import { analisarEMesclarBancoClientes } from '@/services/clienteMergeService';
 import {
   Users,
   Search,
@@ -18,6 +19,7 @@ import {
   MapPin,
   X,
   AlertCircle,
+  GitMerge,
 } from 'lucide-react';
 
 type FiltroStatus = 'todos' | 'pipa' | 'banidos';
@@ -28,6 +30,7 @@ export default function ClientesPage() {
   const [modalAberto, setModalAberto] = useState<boolean>(false);
   const [clienteEmEdicao, setClienteEmEdicao] = useState<CatalogoCliente | null>(null);
   const [isSincronizando, setIsSincronizando] = useState<boolean>(false);
+  const [isMesclando, setIsMesclando] = useState<boolean>(false);
   const [msgFeedback, setMsgFeedback] = useState<string | null>(null);
 
   const clientes = useLiveQuery(async () => {
@@ -155,6 +158,25 @@ export default function ClientesPage() {
     }
   };
 
+  const handleMesclarELimparBase = async () => {
+    dispararVibracao(40);
+    setIsMesclando(true);
+    setMsgFeedback('Analisando mapas anteriores e mesclando clientes...');
+
+    try {
+      const res = await analisarEMesclarBancoClientes();
+      setMsgFeedback(
+        `Base analisada (${res.totalAnalisados} clientes): ${res.nomesCorrigidos} nomes reais recuperados, ${res.novosAdicionados} adicionados e ${res.banidosRetroativos} fora de Pipa banidos.`
+      );
+      setTimeout(() => setMsgFeedback(null), 6000);
+    } catch (err: any) {
+      setMsgFeedback(err?.message || 'Erro ao analisar e mesclar base de clientes.');
+      setTimeout(() => setMsgFeedback(null), 4000);
+    } finally {
+      setIsMesclando(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       {/* CABEÇALHO E FILTROS RÁPIDOS */}
@@ -167,7 +189,18 @@ export default function ClientesPage() {
             </p>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={isMesclando}
+              onClick={handleMesclarELimparBase}
+              title="Analisar mapas anteriores, mesclar nomes reais e banir clientes fora de Pipa"
+              className="px-3 py-2 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 rounded-xl border border-amber-500/40 text-xs font-semibold flex items-center gap-1.5 transition"
+            >
+              <GitMerge className={`w-3.5 h-3.5 ${isMesclando ? 'animate-pulse' : ''}`} />
+              <span>{isMesclando ? 'Mesclando...' : 'Mesclar Base'}</span>
+            </button>
+
             <button
               type="button"
               disabled={isSincronizando}

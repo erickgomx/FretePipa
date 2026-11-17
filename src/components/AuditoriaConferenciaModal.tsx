@@ -4,6 +4,7 @@ import React, { useState, useRef } from 'react';
 import { MapaEntrega, formatarMoeda, Quinzena } from '@/types/domain';
 import { db } from '@/db/localDb';
 import { comprimirImagem } from '@/components/ScannerPromaxModal';
+import { CameraComFlashModal } from '@/components/CameraComFlashModal';
 import {
   gerarTextoContestacaoMapa,
   gerarTextoMapaFaltanteFadel,
@@ -87,6 +88,7 @@ export function AuditoriaConferenciaModal({
   const [totalDeclaradoFadel, setTotalDeclaradoFadel] = useState<number | null>(null);
   const [mapasExtrasFadel, setMapasExtrasFadel] = useState<MapaExtraFadel[]>([]);
   const [filtroVisual, setFiltroVisual] = useState<'todos' | 'problemas' | 'faltando' | 'conferidos'>('todos');
+  const [cameraFlashAberto, setCameraFlashAberto] = useState<boolean>(false);
 
   const fadelCameraInputRef = useRef<HTMLInputElement>(null);
   const fadelGaleriaInputRef = useRef<HTMLInputElement>(null);
@@ -98,12 +100,9 @@ export function AuditoriaConferenciaModal({
   };
 
   /**
-   * Processa a foto recebida da Planilha da Fadel (Câmera ou Galeria/WhatsApp)
+   * Processa a foto recebida da Planilha da Fadel (Câmera com Flash ou Galeria/WhatsApp)
    */
-  const handleFotoPlanilhaFadel = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-
+  const processarFotoBase64Fadel = async (fotoBase64: string) => {
     dispararVibracao(40);
     setIsLendoPlanilha(true);
     setErroConferencia(null);
@@ -132,8 +131,6 @@ export function AuditoriaConferenciaModal({
     try {
       const pinCfg = await db.configuracoes.get('appPin');
       const pin = pinCfg?.valor as string | undefined;
-
-      const fotoBase64 = await comprimirImagem(files[0]);
 
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 120000); // 120s estendidos para relatórios densos
@@ -287,6 +284,17 @@ export function AuditoriaConferenciaModal({
       setIsLendoPlanilha(false);
       if (fadelCameraInputRef.current) fadelCameraInputRef.current.value = '';
       if (fadelGaleriaInputRef.current) fadelGaleriaInputRef.current.value = '';
+    }
+  };
+
+  const handleFotoPlanilhaFadel = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    try {
+      const fotoBase64 = await comprimirImagem(files[0]);
+      await processarFotoBase64Fadel(fotoBase64);
+    } catch (err: any) {
+      setErroConferencia(err?.message || 'Falha ao ler imagem selecionada.');
     }
   };
 
@@ -514,7 +522,7 @@ export function AuditoriaConferenciaModal({
                 type="button"
                 onClick={() => {
                   dispararVibracao(30);
-                  fadelCameraInputRef.current?.click();
+                  setCameraFlashAberto(true);
                 }}
                 className="py-2.5 px-3 bg-amber-500 hover:bg-amber-400 text-black rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition"
               >
@@ -954,6 +962,17 @@ export function AuditoriaConferenciaModal({
           </button>
         </div>
       </div>
+
+      {cameraFlashAberto && (
+        <CameraComFlashModal
+          titulo="Fotografar Planilha Fadel"
+          aoFechar={() => setCameraFlashAberto(false)}
+          aoCapturar={imgBase64 => {
+            setCameraFlashAberto(false);
+            processarFotoBase64Fadel(imgBase64);
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -54,9 +54,9 @@ REGRAS DE LEITURA E HIGIENIZAÇÃO:
 2. Identifique cada linha ou bloco de entrega para clientes.
 3. Para cada entrega, extraia:
    - codigoCliente: código numérico do cliente/PDV (ex: "54029", "64975", "1133").
-   - razaoSocial: nome comercial ou razão social do estabelecimento.
-   - endereco: logradouro se presente.
-   - bairro: bairro impresso na folha (ex: "PIPA", "CENTRO", "PRAIA DA PIPA", "TIBAU DO SUL"). Se não legível, use "PIPA".
+   - nomeCliente: nome comercial ou razão social REAL lido na folha (ex: "TRIO RESTO GRILL", "MERCADINHO PIPA"). Nunca substitua por "Cliente 999" ou placeholders genéricos.
+   - endereco: logradouro completo se presente (incluindo cidade/localidade se impressa).
+   - bairro: bairro ou localidade impresso na folha (ex: "PIPA", "CENTRO", "PRAIA DA PIPA", "SIBAUMA", "GOIANINHA", "CACIMBINHAS", "TIBAU DO SUL"). Se não legível, retorne "" (não assuma "PIPA" automaticamente).
    - pesoKg: peso total das mercadorias daquele cliente em kg, se legível.
    - temRetornavel: true se houver qualquer item retornável (600ml, 1L, Litrão, Garrafeira, Engradado, Retornável, CX RET, Vasilhame), false se for exclusivamente descartável (lata, pet, one way).
 4. Ignore cabeçalhos repetidos e totalizadores parciais como se fossem clientes.

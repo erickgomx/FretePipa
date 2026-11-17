@@ -24,7 +24,9 @@ import {
   Clipboard,
 } from 'lucide-react';
 import { analisarPertenceAPipa, ResultadoFiltroPipa } from '@/services/filtroPipaService';
+import { escolherMelhorNomeCliente, ehNomeGenericoCliente } from '@/services/clienteMergeService';
 import { criarMapa, formatarDataISO, obterTarifaPadrao, obterUltimoMotorista } from '@/services/mapaService';
+import { CameraComFlashModal } from '@/components/CameraComFlashModal';
 import { MapaEntrega, TipoCarga, formatarMoeda, calcularTotalCentavos, TARIFA_PADRAO_CENTAVOS } from '@/types/domain';
 import { db } from '@/db/localDb';
 
@@ -252,6 +254,7 @@ export function ScannerPromaxModal({
   const [novoNomeManual, setNovoNomeManual] = useState<string>('');
   const [novoTemRetornavel, setNovoTemRetornavel] = useState<boolean>(true);
   const [sucessoAviso, setSucessoAviso] = useState<string | null>(null);
+  const [cameraFlashAberto, setCameraFlashAberto] = useState<boolean>(false);
 
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galeriaInputRef = useRef<HTMLInputElement>(null);
@@ -455,22 +458,64 @@ export function ScannerPromaxModal({
         .toArray();
       const mapaCatalogo = new Map(clientesConhecidos.map(c => [c.codigo, c]));
 
-      // Aplica o Geofencing Lógico Pipa em cada entrega com prioridade para o catálogo manual
-      const entregasProcessadas: ItemEntregaProcessado[] = (ocr.entregas || []).map((ent: any) => {
+      // Aplica o Geofencing Lógico Pipa em cada entrega, mescla nome real da folha e bane rotas fora de Pipa
+      const entregasProcessadas: ItemEntregaProcessado[] = [];
+      const clientesParaAtualizarNoCatalogo: any[] = [];
+      const agoraTs = Date.now();
+
+      for (const ent of ocr.entregas || []) {
         const codigoTrim = String(ent.codigoCliente).trim();
         const doCatalogo = mapaCatalogo.get(codigoTrim);
-        const filtro = analisarPertenceAPipa(ent.endereco, ent.bairro, doCatalogo);
-        return {
+        const nomeLidoFolha = (ent.nomeCliente || ent.razaoSocial || ent.nome || '').trim();
+        const nomeMesclado = escolherMelhorNomeCliente(doCatalogo?.nome, nomeLidoFolha, codigoTrim);
+        const enderecoFinal = (ent.endereco || doCatalogo?.endereco || '').trim();
+        const bairroFinal = (ent.bairro || doCatalogo?.bairro || '').trim();
+
+        const filtro = analisarPertenceAPipa(enderecoFinal, bairroFinal, doCatalogo);
+
+        // Banimento automático imediato quando identificar rota que não seja de Pipa,
+        // ou mesclagem imediata se o catálogo tinha nome genérico ("Cliente 999") e a folha trouxe o nome real
+        const nomeMelhorou =
+          !doCatalogo ||
+          (ehNomeGenericoCliente(doCatalogo.nome) && !ehNomeGenericoCliente(nomeMesclado));
+        const deveBanirAutomatico = !filtro.pertenceAPipa && doCatalogo?.pertenceAPipa !== false;
+
+        if (deveBanirAutomatico || (nomeMelhorou && !ehNomeGenericoCliente(nomeMesclado))) {
+          clientesParaAtualizarNoCatalogo.push({
+            codigo: codigoTrim,
+            nome: nomeMesclado,
+            endereco: enderecoFinal || undefined,
+            bairro: bairroFinal || (filtro.pertenceAPipa ? 'PIPA' : ''),
+            pertenceAPipa: filtro.pertenceAPipa,
+            motivoBanimento: !filtro.pertenceAPipa
+              ? doCatalogo?.motivoBanimento || filtro.motivo
+              : undefined,
+            frequenciaUso: doCatalogo?.frequenciaUso || 0,
+            sincronizado: false,
+            deletado: false,
+            atualizadoEm: agoraTs,
+          });
+        }
+
+        entregasProcessadas.push({
           codigoCliente: codigoTrim,
-          nomeCliente: doCatalogo?.nome || ent.nomeCliente || 'Ponto de Venda',
-          endereco: ent.endereco || doCatalogo?.endereco || '',
-          bairro: ent.bairro || doCatalogo?.bairro || 'PIPA',
+          nomeCliente: nomeMesclado,
+          endereco: enderecoFinal,
+          bairro: bairroFinal || (filtro.pertenceAPipa ? 'PIPA' : ''),
           pesoKg: typeof ent.pesoKg === 'number' ? ent.pesoKg : undefined,
           temRetornavel: Boolean(ent.temRetornavel),
           filtroPipa: filtro,
           selecionado: filtro.pertenceAPipa,
-        };
-      });
+        });
+      }
+
+      if (clientesParaAtualizarNoCatalogo.length > 0) {
+        try {
+          await db.catalogoClientes.bulkPut(clientesParaAtualizarNoCatalogo);
+        } catch (errCat) {
+          console.warn('Erro ao salvar banimento/mesclagem automática no catálogo:', errCat);
+        }
+      }
 
       setItensEntregas(entregasProcessadas);
 
@@ -720,17 +765,18 @@ export function ScannerPromaxModal({
     setIsProcessando(true);
 
     try {
-      // 1. Assegura que todos os clientes que ficaram desmarcados fiquem gravados como banidos
+      // 1. Assegura que todos os clientes que ficaram desmarcados fiquem gravados como banidos com nome real
       for (const ent of itensEntregas) {
         const existente = await db.catalogoClientes.get(ent.codigoCliente);
+        const nomeReal = escolherMelhorNomeCliente(existente?.nome, ent.nomeCliente, ent.codigoCliente);
         if (!ent.selecionado) {
           await db.catalogoClientes.put({
             codigo: ent.codigoCliente,
-            nome: ent.nomeCliente || existente?.nome || `Cliente ${ent.codigoCliente}`,
+            nome: nomeReal,
             endereco: ent.endereco || existente?.endereco || '',
             bairro: ent.bairro || existente?.bairro || '',
             pertenceAPipa: false,
-            motivoBanimento: 'Marcado fora de Pipa no mapa',
+            motivoBanimento: ent.filtroPipa?.motivo || existente?.motivoBanimento || 'Marcado fora de Pipa no mapa',
             frequenciaUso: existente?.frequenciaUso || 0,
             sincronizado: false,
             deletado: false,
@@ -880,7 +926,7 @@ export function ScannerPromaxModal({
                     type="button"
                     onClick={() => {
                       dispararVibracao(30);
-                      cameraInputRef.current?.click();
+                      setCameraFlashAberto(true);
                     }}
                     className="flex items-center justify-center gap-1.5 py-3 px-3 bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white text-xs font-bold rounded-xl shadow-lg transition"
                   >
@@ -965,7 +1011,7 @@ export function ScannerPromaxModal({
                           type="button"
                           onClick={() => {
                             dispararVibracao(30);
-                            cameraInputRef.current?.click();
+                            setCameraFlashAberto(true);
                           }}
                           className="w-full py-1.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 font-bold text-[11px] rounded-lg border border-amber-500/30 flex items-center justify-center gap-1 transition active:scale-95"
                         >
@@ -1353,6 +1399,18 @@ export function ScannerPromaxModal({
           )}
         </div>
       </div>
+
+      {cameraFlashAberto && (
+        <CameraComFlashModal
+          titulo={`Fotografar Folha ${fotosBase64.length + 1}`}
+          aoFechar={() => setCameraFlashAberto(false)}
+          aoCapturar={imgBase64 => {
+            setCameraFlashAberto(false);
+            setErro(null);
+            setFotosBase64(prev => [...prev, imgBase64].slice(0, 10));
+          }}
+        />
+      )}
     </div>
   );
 }

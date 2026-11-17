@@ -6,9 +6,11 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '@/db/localDb';
 import { MapaEntrega, formatarMoeda } from '@/types/domain';
 import { formatarDataISO, recalcularTodasQuinzenas } from '@/services/mapaService';
+import { garantirMesclagemInicialClientes } from '@/services/clienteMergeService';
 import { MapaCardCaderno } from '@/components/MapaCardCaderno';
 import { FormularioMapaModal } from '@/components/FormularioMapaModal';
 import { ScannerPromaxModal, comprimirImagem } from '@/components/ScannerPromaxModal';
+import { CameraComFlashModal } from '@/components/CameraComFlashModal';
 import { RelatorioDiaModal } from '@/components/RelatorioDiaModal';
 import {
   Plus,
@@ -44,11 +46,13 @@ export default function CadernoPage() {
   const galeriaInputRef = React.useRef<HTMLInputElement>(null);
   const [fotosCapturadas, setFotosCapturadas] = useState<string[]>([]);
   const [isCompactandoFoto, setIsCompactandoFoto] = useState<boolean>(false);
+  const [cameraFlashAberto, setCameraFlashAberto] = useState<boolean>(false);
 
   const hojeIso = formatarDataISO(new Date());
 
   React.useEffect(() => {
     recalcularTodasQuinzenas().catch(() => {});
+    garantirMesclagemInicialClientes().catch(() => {});
   }, []);
 
   const mapas = useLiveQuery(async () => {
@@ -201,11 +205,7 @@ export default function CadernoPage() {
 
   const handleIniciarScannerCamera = () => {
     dispararVibracao(35);
-    if (cameraInputRef.current) {
-      cameraInputRef.current.click();
-    } else {
-      setModalOcrAberto(true);
-    }
+    setCameraFlashAberto(true);
   };
 
   const handleIniciarScannerGaleria = () => {
@@ -465,6 +465,19 @@ export default function CadernoPage() {
           dataIso={diaParaCompartilhar.dataIso}
           mapas={diaParaCompartilhar.mapas}
           aoFechar={() => setDiaParaCompartilhar(null)}
+        />
+      )}
+
+      {/* MODAL DE CÂMERA COM FLASH ATIVADO POR PADRÃO */}
+      {cameraFlashAberto && (
+        <CameraComFlashModal
+          titulo="Fotografar Folha Promax"
+          aoFechar={() => setCameraFlashAberto(false)}
+          aoCapturar={imgBase64 => {
+            setCameraFlashAberto(false);
+            setFotosCapturadas([imgBase64]);
+            setModalOcrAberto(true);
+          }}
         />
       )}
     </div>
