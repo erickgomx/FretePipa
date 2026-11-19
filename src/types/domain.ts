@@ -5,11 +5,11 @@ export const StatusQuinzenaEnum = z.enum(['aberta', 'conciliada', 'faturada']);
 
 export const ClienteMapaSchema = z.object({
   codigo: z.string().trim().min(1, 'Código é obrigatório'),
-  nome: z.string().optional(),
-  endereco: z.string().optional(),
-  bairro: z.string().default('PIPA'),
-  pesoKg: z.number().optional(),
-  temRetornavel: z.boolean().optional(),
+  nome: z.string().nullish().transform(v => v ?? undefined),
+  endereco: z.string().nullish().transform(v => v ?? undefined),
+  bairro: z.string().nullish().transform(v => v ?? 'PIPA'),
+  pesoKg: z.number().nullish().transform(v => v ?? undefined),
+  temRetornavel: z.boolean().nullish().transform(v => v ?? undefined),
 });
 
 export const MapaEntregaSchema = z.object({
@@ -19,13 +19,13 @@ export const MapaEntregaSchema = z.object({
   motorista: z.string().trim().min(1, 'Informe o nome do motorista').transform(v => v.toUpperCase()),
   dataOperacao: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data deve estar no formato AAAA-MM-DD'),
   tipoCarga: TipoCargaEnum.default('retornavel'),
-  quantidadeViagens: z.number().int().min(1).max(50),
+  quantidadeViagens: z.number().int().min(1).max(500),
   valorUnitarioCentavos: z.number().int().default(5250), // R$ 52,50 = 5250 centavos
   valorTotalCentavos: z.number().int(), // quantidadeViagens * valorUnitarioCentavos
-  codigosClientes: z.array(z.string()).default([]), // Lista rápida ex: ["8834", "4006", "69008"]
-  clientesDetalhados: z.array(ClienteMapaSchema).optional().default([]),
-  pesoTotalPipaKg: z.number().optional(),
-  observacoes: z.string().optional(),
+  codigosClientes: z.array(z.string()).nullish().transform(v => v ?? []), // Lista rápida ex: ["8834", "4006", "69008"]
+  clientesDetalhados: z.array(ClienteMapaSchema).nullish().transform(v => v ?? []),
+  pesoTotalPipaKg: z.number().nullish().transform(v => v ?? undefined),
+  observacoes: z.string().nullish().transform(v => v ?? undefined),
   sincronizado: z.boolean().default(false),
   deletado: z.boolean().default(false), // Soft-delete para sincronização segura
   atualizadoEm: z.number(), // Epoch timestamp ms
@@ -45,14 +45,14 @@ export const QuinzenaSchema = z.object({
 
 export const CatalogoClienteSchema = z.object({
   codigo: z.string().trim().min(1, 'Código é obrigatório'),
-  nome: z.string().trim().min(1, 'Nome do cliente é obrigatório'),
-  endereco: z.string().optional(),
-  bairro: z.string().default('PIPA'),
-  pertenceAPipa: z.boolean().default(true),
-  motivoBanimento: z.string().optional(),
-  frequenciaUso: z.number().default(0),
+  nome: z.string().nullish().transform(v => (v && v.trim()) ? v.trim() : 'Ponto de Venda'),
+  endereco: z.string().nullish().transform(v => v ?? undefined),
+  bairro: z.string().nullish().transform(v => v ?? 'PIPA'),
+  pertenceAPipa: z.boolean().nullish().transform(v => v ?? true),
+  motivoBanimento: z.string().nullish().transform(v => v ?? undefined),
+  frequenciaUso: z.number().nullish().transform(v => v ?? 0),
   sincronizado: z.boolean().default(false),
-  deletado: z.boolean().default(false),
+  deletado: z.boolean().nullish().transform(v => v ?? false),
   atualizadoEm: z.number().default(() => Date.now()),
 });
 
