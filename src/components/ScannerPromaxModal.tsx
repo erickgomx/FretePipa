@@ -26,6 +26,7 @@ import {
 import { analisarPertenceAPipa, ResultadoFiltroPipa } from '@/services/filtroPipaService';
 import { escolherMelhorNomeCliente, ehNomeGenericoCliente } from '@/services/clienteMergeService';
 import { criarMapa, formatarDataISO, obterTarifaPadrao, obterUltimoMotorista } from '@/services/mapaService';
+import { obterPinAcessoLocal } from '@/services/syncEngine';
 import { CameraComFlashModal } from '@/components/CameraComFlashModal';
 import { MapaEntrega, TipoCarga, formatarMoeda, calcularTotalCentavos, TARIFA_PADRAO_CENTAVOS } from '@/types/domain';
 import { db } from '@/db/localDb';
@@ -412,8 +413,7 @@ export function ScannerPromaxModal({
 
     try {
       // Busca PIN configurado se houver
-      const pinCfg = await db.configuracoes.get('appPin');
-      const pin = pinCfg?.valor as string | undefined;
+      const pin = await obterPinAcessoLocal();
 
       // Timeout estendido para 90 segundos para dar margem a documentos com múltiplas folhas
       const controller = new AbortController();

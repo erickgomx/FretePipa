@@ -3,6 +3,7 @@
 import React, { useState, useRef } from 'react';
 import { MapaEntrega, formatarMoeda, Quinzena } from '@/types/domain';
 import { db } from '@/db/localDb';
+import { obterPinAcessoLocal } from '@/services/syncEngine';
 import { comprimirImagem } from '@/components/ScannerPromaxModal';
 import { CameraComFlashModal } from '@/components/CameraComFlashModal';
 import {
@@ -129,8 +130,7 @@ export function AuditoriaConferenciaModal({
     }, 1000);
 
     try {
-      const pinCfg = await db.configuracoes.get('appPin');
-      const pin = pinCfg?.valor as string | undefined;
+      const pin = await obterPinAcessoLocal();
 
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 120000); // 120s estendidos para relatórios densos

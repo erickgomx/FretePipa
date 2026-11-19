@@ -15,10 +15,10 @@ const SyncBatchPayloadSchema = z.object({
  * Validação de PIN de segurança (AppSec)
  */
 function validarPinAcesso(req: NextRequest): boolean {
-  const pinServidor = process.env.APP_ACCESS_PIN;
+  const pinServidor = process.env.APP_ACCESS_PIN?.trim();
   if (!pinServidor) return true; // Sem PIN configurado, permite sincronização
-  const pinCliente = req.headers.get('x-app-pin');
-  return pinCliente === pinServidor;
+  const pinCliente = req.headers.get('x-app-pin')?.trim();
+  return Boolean(pinCliente && pinCliente === pinServidor);
 }
 
 /**

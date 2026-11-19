@@ -12,10 +12,10 @@ const ConferenciaFadelRequestSchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     // 1. Validação do PIN de Acesso (AppSec)
-    const pinServidor = process.env.APP_ACCESS_PIN;
+    const pinServidor = process.env.APP_ACCESS_PIN?.trim();
     if (pinServidor) {
-      const pinCliente = req.headers.get('x-app-pin');
-      if (pinCliente !== pinServidor) {
+      const pinCliente = req.headers.get('x-app-pin')?.trim();
+      if (!pinCliente || pinCliente !== pinServidor) {
         return NextResponse.json(
           { erro: 'PIN de acesso inválido ou não fornecido.' },
           { status: 401 }

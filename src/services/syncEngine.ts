@@ -80,6 +80,43 @@ export function agendarSincronizacaoSilenciosa(delayMs: number = 3000): void {
 }
 
 /**
+ * Obtém o PIN de acesso salvo localmente (IndexedDB ou localStorage) e mantém ambos sincronizados.
+ */
+export async function obterPinAcessoLocal(): Promise<string | undefined> {
+  let pinDb: string | undefined;
+  try {
+    const pinCfg = await db.configuracoes.get('appPin');
+    if (typeof pinCfg?.valor === 'string' && pinCfg.valor.trim()) {
+      pinDb = pinCfg.valor.trim();
+    }
+  } catch {}
+
+  let pinLs: string | undefined;
+  if (typeof window !== 'undefined') {
+    const raw = localStorage.getItem('fretepipa_pin');
+    if (raw && raw.trim()) {
+      pinLs = raw.trim();
+    }
+  }
+
+  const pinFinal = pinDb || pinLs;
+  if (pinFinal) {
+    if (!pinDb) {
+      db.configuracoes
+        .put({ chave: 'appPin', valor: pinFinal, atualizadoEm: Date.now() })
+        .catch(() => {});
+    }
+    if (!pinLs && typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('fretepipa_pin', pinFinal);
+      } catch {}
+    }
+  }
+
+  return pinFinal;
+}
+
+/**
  * Envia todas as alterações locais pendentes para a nuvem Neon Postgres.
  * Timeout estendido para 45s com emissão de barra de progresso em tempo real.
  */
@@ -132,8 +169,7 @@ export async function sincronizarComNuvem(): Promise<ResultadoSincronizacao> {
     });
 
     // 2. Busca PIN de segurança configurado
-    const pinCfg = await db.configuracoes.get('appPin');
-    const pin = pinCfg?.valor as string | undefined;
+    const pin = await obterPinAcessoLocal();
 
     // Timeout expandido para 45 segundos para lidar com cold starts e rede oscilante
     const controller = new AbortController();
@@ -175,6 +211,9 @@ export async function sincronizarComNuvem(): Promise<ResultadoSincronizacao> {
 
     const data = await res.json();
     if (!res.ok) {
+      if (res.status === 401 && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('fretepipa:pin-invalido'));
+      }
       throw new Error(data.erro || 'Falha na resposta do servidor.');
     }
 
@@ -271,8 +310,7 @@ export async function restaurarDadosDaNuvem(): Promise<ResultadoSincronizacao> {
   });
 
   try {
-    const pinCfg = await db.configuracoes.get('appPin');
-    const pin = pinCfg?.valor as string | undefined;
+    const pin = await obterPinAcessoLocal();
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 45000);
@@ -295,6 +333,9 @@ export async function restaurarDadosDaNuvem(): Promise<ResultadoSincronizacao> {
 
     const data = await res.json();
     if (!res.ok || !data.sucesso) {
+      if (res.status === 401 && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('fretepipa:pin-invalido'));
+      }
       throw new Error(data.erro || data.mensagem || 'Falha ao buscar dados na nuvem.');
     }
 
