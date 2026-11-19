@@ -18,6 +18,7 @@ import {
   obterUltimoMotorista,
   obterClientesFrequentes,
   formatarDataISO,
+  calcularEstimativaFretes,
 } from '@/services/mapaService';
 import {
   X,
@@ -50,6 +51,7 @@ export function FormularioMapaModal({
   const [codigosClientes, setCodigosClientes] = useState<string[]>([]);
   const [inputCodigo, setInputCodigo] = useState<string>('');
   const [observacoes, setObservacoes] = useState<string>('');
+  const [pesoTotalInput, setPesoTotalInput] = useState<string>('');
   const [clientesFrequentes, setClientesFrequentes] = useState<CatalogoCliente[]>([]);
   const [isSalvando, setIsSalvando] = useState<boolean>(false);
   const [erroValidacao, setErroValidacao] = useState<string | null>(null);
@@ -108,6 +110,9 @@ export function FormularioMapaModal({
         setTarifaUnitarioCentavos(mapaParaEditar.valorUnitarioCentavos);
         setCodigosClientes(mapaParaEditar.codigosClientes || []);
         setObservacoes(mapaParaEditar.observacoes || '');
+        setPesoTotalInput(
+          mapaParaEditar.pesoTotalPipaKg ? String(mapaParaEditar.pesoTotalPipaKg) : ''
+        );
       } else {
         const ultMotorista = await obterUltimoMotorista();
         setMotorista(ultMotorista);
@@ -123,11 +128,32 @@ export function FormularioMapaModal({
     }
   };
 
+  const pesoNumero = useMemo(() => {
+    const parsed = parseFloat(pesoTotalInput.replace(',', '.'));
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  }, [pesoTotalInput]);
+
+  const estimativaFrete = useMemo(
+    () => calcularEstimativaFretes(tipoCarga, pesoNumero, tarifaUnitarioCentavos),
+    [tipoCarga, pesoNumero, tarifaUnitarioCentavos]
+  );
+
   const handleSelecionarTipoCarga = (tipo: TipoCarga) => {
     dispararVibracao(20);
     setTipoCarga(tipo);
     if (!mapaParaEditar) {
-      setQuantidadeViagens(tipo === 'descartavel' ? 2 : 4);
+      const est = calcularEstimativaFretes(tipo, pesoNumero, tarifaUnitarioCentavos);
+      setQuantidadeViagens(est.viagensSugeridas);
+    }
+  };
+
+  const handleMudarPeso = (valor: string) => {
+    setPesoTotalInput(valor);
+    if (!mapaParaEditar) {
+      const parsed = parseFloat(valor.replace(',', '.'));
+      const peso = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+      const est = calcularEstimativaFretes(tipoCarga, peso, tarifaUnitarioCentavos);
+      setQuantidadeViagens(est.viagensSugeridas);
     }
   };
 
@@ -229,6 +255,7 @@ export function FormularioMapaModal({
           valorUnitarioCentavos: tarifaUnitarioCentavos,
           codigosClientes,
           clientesDetalhados,
+          pesoTotalPipaKg: pesoNumero > 0 ? pesoNumero : undefined,
           observacoes: observacoes.trim(),
         });
         aoSalvarSucesso({
@@ -241,6 +268,7 @@ export function FormularioMapaModal({
           valorTotalCentavos: calcularTotalCentavos(quantidadeViagens, tarifaUnitarioCentavos),
           codigosClientes,
           clientesDetalhados,
+          pesoTotalPipaKg: pesoNumero > 0 ? pesoNumero : undefined,
           observacoes: observacoes.trim(),
         });
       } else {
@@ -253,6 +281,7 @@ export function FormularioMapaModal({
           valorUnitarioCentavos: tarifaUnitarioCentavos,
           codigosClientes,
           clientesDetalhados,
+          pesoTotalPipaKg: pesoNumero > 0 ? pesoNumero : undefined,
           observacoes: observacoes.trim(),
         });
         aoSalvarSucesso(novo);
@@ -452,6 +481,45 @@ export function FormularioMapaModal({
                 >
                   <Plus className="w-5 h-5" />
                 </button>
+              </div>
+            </div>
+          </div>
+
+          {/* PESO OPCIONAL E ESTIMATIVA AUTOMÁTICA DE FRETE */}
+          <div className="bg-[#0E0E11] border border-zinc-800 rounded-xl p-3 space-y-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <label className="text-xs font-semibold text-zinc-300 shrink-0">
+                  Peso Pipa (kg):
+                </label>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="any"
+                  placeholder="Opcional (ex: 3200)"
+                  value={pesoTotalInput}
+                  onChange={e => handleMudarPeso(e.target.value)}
+                  className="w-36 bg-[#141417] border border-zinc-700 focus:border-emerald-500 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold text-white placeholder-zinc-600 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <span className="text-amber-300 font-medium">
+                  Estimativa: <strong className="font-mono">{estimativaFrete.resumo}</strong> ({formatarMoeda(estimativaFrete.valorEstimadoCentavos)})
+                </span>
+                {quantidadeViagens !== estimativaFrete.viagensSugeridas && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      dispararVibracao(25);
+                      setQuantidadeViagens(estimativaFrete.viagensSugeridas);
+                    }}
+                    className="px-2 py-0.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 font-bold transition"
+                  >
+                    Aplicar {estimativaFrete.viagensSugeridas}v
+                  </button>
+                )}
               </div>
             </div>
           </div>

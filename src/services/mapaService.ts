@@ -267,6 +267,59 @@ export async function obterUltimoMotorista(): Promise<string> {
   return 'DIOGO';
 }
 
+export const CAPACIDADE_KG_POR_VIAGEM = 900;
+
+export interface EstimativaFretes {
+  viagensSugeridas: number;
+  viagensPorTipo: number;
+  viagensPorPeso: number;
+  pesoTotalKg: number;
+  valorEstimadoCentavos: number;
+  criterioPrincipal: 'peso' | 'tipo_carga';
+  resumo: string;
+}
+
+/**
+ * Calcula a estimativa de fretes (viagens e valor) considerando o tipo de carga
+ * (mínimo 4v para retornável/mista e 2v para descartável) e o peso total em kg (~900 kg/viagem).
+ */
+export function calcularEstimativaFretes(
+  tipoCarga: TipoCarga,
+  pesoPipaKg?: number,
+  valorUnitarioCentavos: number = TARIFA_PADRAO_CENTAVOS
+): EstimativaFretes {
+  const viagensPorTipo = tipoCarga === 'retornavel' || tipoCarga === 'mista' ? 4 : 2;
+  const pesoTotalKg =
+    typeof pesoPipaKg === 'number' && Number.isFinite(pesoPipaKg) && pesoPipaKg > 0
+      ? Math.round(pesoPipaKg * 100) / 100
+      : 0;
+  const viagensPorPeso = pesoTotalKg > 0 ? Math.ceil(pesoTotalKg / CAPACIDADE_KG_POR_VIAGEM) : 0;
+  const viagensSugeridas = Math.max(viagensPorTipo, viagensPorPeso);
+  const valorEstimadoCentavos = calcularTotalCentavos(viagensSugeridas, valorUnitarioCentavos);
+  const criterioPrincipal: 'peso' | 'tipo_carga' =
+    viagensPorPeso > viagensPorTipo ? 'peso' : 'tipo_carga';
+
+  const nomeTipo =
+    tipoCarga === 'retornavel' ? 'Retornável' : tipoCarga === 'mista' ? 'Mista' : 'Descartável';
+
+  const resumo =
+    criterioPrincipal === 'peso'
+      ? `${viagensSugeridas}v pelo peso (${Math.round(pesoTotalKg)} kg ÷ ${CAPACIDADE_KG_POR_VIAGEM} kg/v)`
+      : pesoTotalKg > 0
+      ? `${viagensSugeridas}v padrão ${nomeTipo} (${Math.round(pesoTotalKg)} kg)`
+      : `${viagensSugeridas}v padrão ${nomeTipo}`;
+
+  return {
+    viagensSugeridas,
+    viagensPorTipo,
+    viagensPorPeso,
+    pesoTotalKg,
+    valorEstimadoCentavos,
+    criterioPrincipal,
+    resumo,
+  };
+}
+
 /**
  * Sugere a quantidade inicial de viagens baseada no tipo de carga e peso.
  */
@@ -274,15 +327,7 @@ export function sugerirQuantidadeViagens(
   tipoCarga: TipoCarga,
   pesoPipaKg?: number
 ): number {
-  let baseViagens = (tipoCarga === 'retornavel' || tipoCarga === 'mista') ? 4 : 2;
-
-  if (pesoPipaKg && pesoPipaKg > 1500) {
-    // Estimativa de ~900kg por viagem em veículo leve
-    const viagensPorPeso = Math.ceil(pesoPipaKg / 900);
-    return Math.max(baseViagens, viagensPorPeso);
-  }
-
-  return baseViagens;
+  return calcularEstimativaFretes(tipoCarga, pesoPipaKg).viagensSugeridas;
 }
 
 export interface DadosCriacaoMapa {

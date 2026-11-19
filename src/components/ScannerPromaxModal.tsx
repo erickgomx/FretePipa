@@ -1,7 +1,7 @@
 /* eslint-disable @next/next/no-img-element */
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Camera,
@@ -25,7 +25,13 @@ import {
 } from 'lucide-react';
 import { analisarPertenceAPipa, ResultadoFiltroPipa } from '@/services/filtroPipaService';
 import { escolherMelhorNomeCliente, ehNomeGenericoCliente } from '@/services/clienteMergeService';
-import { criarMapa, formatarDataISO, obterTarifaPadrao, obterUltimoMotorista } from '@/services/mapaService';
+import {
+  criarMapa,
+  formatarDataISO,
+  obterTarifaPadrao,
+  obterUltimoMotorista,
+  calcularEstimativaFretes,
+} from '@/services/mapaService';
 import { obterPinAcessoLocal } from '@/services/syncEngine';
 import { CameraComFlashModal } from '@/components/CameraComFlashModal';
 import { MapaEntrega, TipoCarga, formatarMoeda, calcularTotalCentavos, TARIFA_PADRAO_CENTAVOS } from '@/types/domain';
@@ -256,6 +262,47 @@ export function ScannerPromaxModal({
   const [novoTemRetornavel, setNovoTemRetornavel] = useState<boolean>(true);
   const [sucessoAviso, setSucessoAviso] = useState<string | null>(null);
   const [cameraFlashAberto, setCameraFlashAberto] = useState<boolean>(false);
+
+  const pesoTotalPipa = useMemo(() => {
+    return itensEntregas
+      .filter(e => e.selecionado)
+      .reduce((acc, e) => acc + (e.pesoKg || 0), 0);
+  }, [itensEntregas]);
+
+  const estimativaFrete = useMemo(
+    () => calcularEstimativaFretes(tipoCarga, pesoTotalPipa, tarifaUnitarioCentavos),
+    [tipoCarga, pesoTotalPipa, tarifaUnitarioCentavos]
+  );
+
+  const recalcularCargaEViagens = (
+    lista: ItemEntregaProcessado[],
+    tipoOverride?: TipoCarga,
+    tarifaOverride?: number
+  ) => {
+    const selecionados = lista.filter(e => e.selecionado);
+    const peso = selecionados.reduce((acc, e) => acc + (e.pesoKg || 0), 0);
+
+    let tipoFinal: TipoCarga = tipoOverride ?? tipoCarga;
+    if (!tipoOverride && selecionados.length > 0) {
+      const temRetornaveis = selecionados.some(e => e.temRetornavel);
+      const temDescartaveis = selecionados.some(e => !e.temRetornavel);
+      if (temRetornaveis && temDescartaveis) {
+        tipoFinal = 'mista';
+      } else if (temRetornaveis) {
+        tipoFinal = 'retornavel';
+      } else {
+        tipoFinal = 'descartavel';
+      }
+      setTipoCarga(tipoFinal);
+    }
+
+    const est = calcularEstimativaFretes(
+      tipoFinal,
+      peso,
+      tarifaOverride ?? tarifaUnitarioCentavos
+    );
+    setQuantidadeViagens(est.viagensSugeridas);
+  };
 
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galeriaInputRef = useRef<HTMLInputElement>(null);
@@ -518,32 +565,7 @@ export function ScannerPromaxModal({
       }
 
       setItensEntregas(entregasProcessadas);
-
-      // Detecta tipo de carga e sugere viagens
-      const temRetornaveis = entregasProcessadas.some(e => e.selecionado && e.temRetornavel);
-      const temDescartaveis = entregasProcessadas.some(e => e.selecionado && !e.temRetornavel);
-
-      let tipoCargaDetectado: TipoCarga = 'retornavel';
-      if (temRetornaveis && temDescartaveis) {
-        tipoCargaDetectado = 'mista';
-      } else if (temRetornaveis) {
-        tipoCargaDetectado = 'retornavel';
-      } else {
-        tipoCargaDetectado = 'descartavel';
-      }
-      setTipoCarga(tipoCargaDetectado);
-
-      // Peso total dos clientes de Pipa
-      const pesoPipa = entregasProcessadas
-        .filter(e => e.selecionado)
-        .reduce((acc, e) => acc + (e.pesoKg || 0), 0);
-
-      // Regra de sugestão: 4 viagens para retornável ou mista, 2 para descartável
-      let viagensSugeridas = (tipoCargaDetectado === 'retornavel' || tipoCargaDetectado === 'mista') ? 4 : 2;
-      if (pesoPipa > 1800) {
-        viagensSugeridas = Math.max(viagensSugeridas, Math.ceil(pesoPipa / 900));
-      }
-      setQuantidadeViagens(viagensSugeridas);
+      recalcularCargaEViagens(entregasProcessadas, undefined, tarifa);
 
       setTimeout(() => {
         setEtapa('revisao');
@@ -656,16 +678,8 @@ export function ScannerPromaxModal({
       console.warn('Erro ao atualizar cliente manual no catálogo:', err);
     }
 
-    // Recalcula tipo de carga se houver combinação de retornáveis e descartáveis
-    const temRetornaveis = novaLista.some(e => e.selecionado && e.temRetornavel);
-    const temDescartaveis = novaLista.some(e => e.selecionado && !e.temRetornavel);
-    if (temRetornaveis && temDescartaveis) {
-      setTipoCarga('mista');
-    } else if (temRetornaveis) {
-      setTipoCarga('retornavel');
-    } else {
-      setTipoCarga('descartavel');
-    }
+    // Recalcula tipo de carga e estimativa de viagens considerando peso e retornáveis
+    recalcularCargaEViagens(novaLista);
 
     setNovoCodigoManual('');
     setNovoNomeManual('');
@@ -679,7 +693,9 @@ export function ScannerPromaxModal({
   const handleRemoverItemEntrega = (idx: number, e: React.MouseEvent) => {
     e.stopPropagation();
     dispararVibracao(30);
-    setItensEntregas(prev => prev.filter((_, i) => i !== idx));
+    const novaLista = itensEntregas.filter((_, i) => i !== idx);
+    setItensEntregas(novaLista);
+    recalcularCargaEViagens(novaLista);
   };
 
   /**
@@ -691,22 +707,21 @@ export function ScannerPromaxModal({
     const item = itensEntregas[idx];
     const novoStatusSelecionado = !item.selecionado;
 
-    setItensEntregas(prev => {
-      const novos = [...prev];
-      novos[idx] = {
-        ...novos[idx],
-        selecionado: novoStatusSelecionado,
-        filtroPipa: {
-          ...novos[idx].filtroPipa,
-          pertenceAPipa: novoStatusSelecionado,
-          termoDetectado: novoStatusSelecionado ? 'LIBERADO MANUAL' : 'BANIDO MANUAL',
-          motivo: novoStatusSelecionado
-            ? 'Confirmado como cliente de Pipa pelo operador'
-            : 'Marcado fora de Pipa no mapa (banido)',
-        },
-      };
-      return novos;
-    });
+    const novos = [...itensEntregas];
+    novos[idx] = {
+      ...novos[idx],
+      selecionado: novoStatusSelecionado,
+      filtroPipa: {
+        ...novos[idx].filtroPipa,
+        pertenceAPipa: novoStatusSelecionado,
+        termoDetectado: novoStatusSelecionado ? 'LIBERADO MANUAL' : 'BANIDO MANUAL',
+        motivo: novoStatusSelecionado
+          ? 'Confirmado como cliente de Pipa pelo operador'
+          : 'Marcado fora de Pipa no mapa (banido)',
+      },
+    };
+    setItensEntregas(novos);
+    recalcularCargaEViagens(novos);
 
     // Banimento imediato ou liberação no catálogo de clientes
     try {
@@ -1111,7 +1126,7 @@ export function ScannerPromaxModal({
                   onClick={() => {
                     dispararVibracao(25);
                     setTipoCarga('retornavel');
-                    setQuantidadeViagens(4);
+                    recalcularCargaEViagens(itensEntregas, 'retornavel');
                   }}
                   className={`flex flex-col items-center justify-center gap-1 p-2 rounded-xl border text-xs font-bold transition ${
                     tipoCarga === 'retornavel'
@@ -1120,7 +1135,7 @@ export function ScannerPromaxModal({
                   }`}
                 >
                   <Beer className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Retornável (4v)</span>
+                  <span>Retornável (4v+)</span>
                 </button>
 
                 <button
@@ -1128,7 +1143,7 @@ export function ScannerPromaxModal({
                   onClick={() => {
                     dispararVibracao(25);
                     setTipoCarga('descartavel');
-                    setQuantidadeViagens(2);
+                    recalcularCargaEViagens(itensEntregas, 'descartavel');
                   }}
                   className={`flex flex-col items-center justify-center gap-1 p-2 rounded-xl border text-xs font-bold transition ${
                     tipoCarga === 'descartavel'
@@ -1137,7 +1152,7 @@ export function ScannerPromaxModal({
                   }`}
                 >
                   <Package className="w-3.5 h-3.5 text-sky-400" />
-                  <span>Descartável (2v)</span>
+                  <span>Descartável (2v+)</span>
                 </button>
 
                 <button
@@ -1145,7 +1160,7 @@ export function ScannerPromaxModal({
                   onClick={() => {
                     dispararVibracao(25);
                     setTipoCarga('mista');
-                    setQuantidadeViagens(4);
+                    recalcularCargaEViagens(itensEntregas, 'mista');
                   }}
                   className={`flex flex-col items-center justify-center gap-1 p-2 rounded-xl border text-xs font-bold transition ${
                     tipoCarga === 'mista'
@@ -1154,20 +1169,38 @@ export function ScannerPromaxModal({
                   }`}
                 >
                   <Layers className="w-3.5 h-3.5 text-purple-400" />
-                  <span>Mista (4v)</span>
+                  <span>Mista (4v+)</span>
                 </button>
               </div>
             </div>
 
             {/* LINHA 3: STEPPER GIGANTE DE VIAGENS SUGERIDAS */}
-            <div className="bg-[#121215] border border-zinc-800 p-3 rounded-2xl">
-              <div className="flex items-center justify-between mb-1.5">
+            <div className="bg-[#121215] border border-zinc-800 p-3 rounded-2xl space-y-2">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-zinc-300 uppercase">
-                  Viagens Sugeridas ({tipoCarga})
+                  Viagens Estimadas ({tipoCarga})
                 </span>
                 <span className="text-[11px] text-zinc-400">
                   {formatarMoeda(tarifaUnitarioCentavos)}/v
                 </span>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-zinc-900/90 border border-zinc-800 px-2.5 py-1.5 rounded-xl text-[11px]">
+                <span className="text-amber-300 font-medium">
+                  Estimativa: <strong className="font-mono">{estimativaFrete.resumo}</strong> ({formatarMoeda(estimativaFrete.valorEstimadoCentavos)})
+                </span>
+                {quantidadeViagens !== estimativaFrete.viagensSugeridas && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      dispararVibracao(25);
+                      setQuantidadeViagens(estimativaFrete.viagensSugeridas);
+                    }}
+                    className="px-2 py-0.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 font-bold transition"
+                  >
+                    Aplicar {estimativaFrete.viagensSugeridas}v
+                  </button>
+                )}
               </div>
 
               <div className="flex items-center justify-between gap-3 bg-[#1c1c21] p-2 rounded-xl border border-zinc-700">
