@@ -5,7 +5,6 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Camera,
-  Upload,
   X,
   Sparkles,
   Check,
@@ -16,15 +15,20 @@ import {
   Beer,
   Package,
   Layers,
-  ArrowRight,
   Ban,
   Trash2,
   UserPlus,
   Image as ImageIcon,
   Clipboard,
+  FileText,
 } from 'lucide-react';
 import { analisarPertenceAPipa, ResultadoFiltroPipa } from '@/services/filtroPipaService';
 import { escolherMelhorNomeCliente, ehNomeGenericoCliente } from '@/services/clienteMergeService';
+import {
+  normalizarRespostaOcrMapas,
+  TipoFolhaOcr,
+  TipoDocumentoDetectado,
+} from '@/services/ocrMapaParser';
 import {
   criarMapa,
   formatarDataISO,
@@ -52,6 +56,19 @@ interface ItemEntregaProcessado {
   temRetornavel: boolean;
   filtroPipa: ResultadoFiltroPipa;
   selecionado: boolean;
+}
+
+interface MapaRevisaoRascunho {
+  localId: string;
+  numeroMapa: string;
+  motorista: string;
+  dataOperacao: string;
+  tipoCarga: TipoCarga;
+  quantidadeViagens: number;
+  viagensLidasDaFolha: boolean;
+  teveRasura: boolean;
+  observacaoOcr?: string;
+  itensEntregas: ItemEntregaProcessado[];
 }
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
@@ -236,6 +253,8 @@ export function ScannerPromaxModal({
   fotosIniciais,
 }: ScannerPromaxModalProps) {
   const [fotosBase64, setFotosBase64] = useState<string[]>(fotosIniciais || []);
+  const [tipoFolha, setTipoFolha] = useState<TipoFolhaOcr>('auto');
+  const [tipoDocumentoLido, setTipoDocumentoLido] = useState<TipoDocumentoDetectado>('promax');
   const [isProcessando, setIsProcessando] = useState<boolean>(false);
   const [segundosDecorridos, setSegundosDecorridos] = useState<number>(0);
   const [progressoOcr, setProgressoOcr] = useState<number>(10);
@@ -249,41 +268,52 @@ export function ScannerPromaxModal({
     }
   }, [fotosIniciais]);
 
-  // Dados pós-OCR para revisão do operador
-  const [numeroMapa, setNumeroMapa] = useState<string>('');
-  const [motorista, setMotorista] = useState<string>('DIOGO');
-  const [dataOperacao, setDataOperacao] = useState<string>(formatarDataISO());
-  const [tipoCarga, setTipoCarga] = useState<TipoCarga>('retornavel');
-  const [quantidadeViagens, setQuantidadeViagens] = useState<number>(4);
+  // Lista de mapas extraídos (suporta 1 mapa Promax ou múltiplos caminhões da folha manual)
+  const [mapasRevisao, setMapasRevisao] = useState<MapaRevisaoRascunho[]>([]);
+  const [indiceMapaAtivo, setIndiceMapaAtivo] = useState<number>(0);
   const [tarifaUnitarioCentavos, setTarifaUnitarioCentavos] = useState<number>(TARIFA_PADRAO_CENTAVOS);
-  const [itensEntregas, setItensEntregas] = useState<ItemEntregaProcessado[]>([]);
   const [novoCodigoManual, setNovoCodigoManual] = useState<string>('');
   const [novoNomeManual, setNovoNomeManual] = useState<string>('');
   const [novoTemRetornavel, setNovoTemRetornavel] = useState<boolean>(true);
   const [sucessoAviso, setSucessoAviso] = useState<string | null>(null);
   const [cameraFlashAberto, setCameraFlashAberto] = useState<boolean>(false);
 
+  const mapaAtivo: MapaRevisaoRascunho | undefined =
+    mapasRevisao[indiceMapaAtivo] ?? mapasRevisao[0];
+
+  const atualizarMapaAtivo = (updater: (mapa: MapaRevisaoRascunho) => MapaRevisaoRascunho) => {
+    setMapasRevisao(prev =>
+      prev.map((m, idx) => (idx === indiceMapaAtivo ? updater(m) : m))
+    );
+  };
+
   const pesoTotalPipa = useMemo(() => {
-    return itensEntregas
+    if (!mapaAtivo) return 0;
+    return mapaAtivo.itensEntregas
       .filter(e => e.selecionado)
       .reduce((acc, e) => acc + (e.pesoKg || 0), 0);
-  }, [itensEntregas]);
+  }, [mapaAtivo]);
 
   const estimativaFrete = useMemo(
-    () => calcularEstimativaFretes(tipoCarga, pesoTotalPipa, tarifaUnitarioCentavos),
-    [tipoCarga, pesoTotalPipa, tarifaUnitarioCentavos]
+    () =>
+      calcularEstimativaFretes(
+        mapaAtivo?.tipoCarga || 'retornavel',
+        pesoTotalPipa,
+        tarifaUnitarioCentavos
+      ),
+    [mapaAtivo?.tipoCarga, pesoTotalPipa, tarifaUnitarioCentavos]
   );
 
-  const recalcularCargaEViagens = (
+  const calcularCargaEViagensParaLista = (
     lista: ItemEntregaProcessado[],
-    tipoOverride?: TipoCarga,
-    tarifaOverride?: number
-  ) => {
+    mapaAtual: MapaRevisaoRascunho,
+    tipoOverride?: TipoCarga
+  ): { tipoCarga: TipoCarga; quantidadeViagens: number } => {
     const selecionados = lista.filter(e => e.selecionado);
     const peso = selecionados.reduce((acc, e) => acc + (e.pesoKg || 0), 0);
 
-    let tipoFinal: TipoCarga = tipoOverride ?? tipoCarga;
-    if (!tipoOverride && selecionados.length > 0) {
+    let tipoFinal: TipoCarga = tipoOverride ?? mapaAtual.tipoCarga;
+    if (!tipoOverride && !mapaAtual.viagensLidasDaFolha && selecionados.length > 0) {
       const temRetornaveis = selecionados.some(e => e.temRetornavel);
       const temDescartaveis = selecionados.some(e => !e.temRetornavel);
       if (temRetornaveis && temDescartaveis) {
@@ -293,31 +323,38 @@ export function ScannerPromaxModal({
       } else {
         tipoFinal = 'descartavel';
       }
-      setTipoCarga(tipoFinal);
     }
 
-    const est = calcularEstimativaFretes(
-      tipoFinal,
-      peso,
-      tarifaOverride ?? tarifaUnitarioCentavos
-    );
-    setQuantidadeViagens(est.viagensSugeridas);
+    if (mapaAtual.viagensLidasDaFolha) {
+      return {
+        tipoCarga: tipoFinal,
+        quantidadeViagens: mapaAtual.quantidadeViagens,
+      };
+    }
+
+    const est = calcularEstimativaFretes(tipoFinal, peso, tarifaUnitarioCentavos);
+    return {
+      tipoCarga: tipoFinal,
+      quantidadeViagens: est.viagensSugeridas,
+    };
   };
 
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galeriaInputRef = useRef<HTMLInputElement>(null);
 
-  // Monitora outros mapas existentes nesta mesma data para ocasiões de múltiplos caminhões
+  const dataOperacaoAtiva = mapaAtivo?.dataOperacao || '';
+
+  // Monitora outros mapas existentes nesta mesma data no banco local
   const outrosMapasNoDia = useLiveQuery(async () => {
     try {
-      if (!dataOperacao) return [];
+      if (!dataOperacaoAtiva) return [];
       return await db.mapas
-        .filter(m => !m.deletado && m.dataOperacao === dataOperacao)
+        .filter(m => !m.deletado && m.dataOperacao === dataOperacaoAtiva)
         .toArray();
     } catch {
       return [];
     }
-  }, [dataOperacao]);
+  }, [dataOperacaoAtiva]);
 
   const dispararVibracao = (duracao: number = 35) => {
     if (typeof window !== 'undefined' && navigator.vibrate) {
@@ -445,13 +482,13 @@ export function ScannerPromaxModal({
           setStatusOcrTexto('Otimizando fotos e preparando envio...');
           setProgressoOcr(Math.min(30, 15 + novo * 5));
         } else if (novo < 7) {
-          setStatusOcrTexto('Transmitindo para a IA de Visão Gemini...');
+          setStatusOcrTexto('Lendo folha (Promax / Caderno) com IA...');
           setProgressoOcr(Math.min(55, 30 + (novo - 3) * 6));
         } else if (novo < 15) {
-          setStatusOcrTexto('Lendo tabelas, clientes, endereços e códigos...');
+          setStatusOcrTexto('Extraindo mapas, viagens e códigos de clientes...');
           setProgressoOcr(Math.min(85, 55 + (novo - 7) * 4));
         } else {
-          setStatusOcrTexto('Cruzando dados e aplicando geofencing de Pipa...');
+          setStatusOcrTexto('Cruzando dados com seu catálogo de Pipa...');
           setProgressoOcr(prevProg => Math.min(95, prevProg + 0.5));
         }
         return novo;
@@ -459,10 +496,8 @@ export function ScannerPromaxModal({
     }, 1000);
 
     try {
-      // Busca PIN configurado se houver
       const pin = await obterPinAcessoLocal();
 
-      // Timeout estendido para 90 segundos para dar margem a documentos com múltiplas folhas
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 90000);
 
@@ -472,7 +507,7 @@ export function ScannerPromaxModal({
           'Content-Type': 'application/json',
           ...(pin ? { 'x-app-pin': pin } : {}),
         },
-        body: JSON.stringify({ imagensBase64: fotosBase64 }),
+        body: JSON.stringify({ imagensBase64: fotosBase64, tipoFolha }),
         signal: controller.signal,
       });
 
@@ -483,78 +518,153 @@ export function ScannerPromaxModal({
         throw new Error(dadosResposta.erro || 'Falha na leitura automática da folha.');
       }
 
+      const normalizado = normalizarRespostaOcrMapas(dadosResposta.dados, tipoFolha);
+      if (normalizado.mapas.length === 0) {
+        throw new Error('Nenhum mapa ou código foi identificado na foto. Tente aproximar a câmera ou melhorar a iluminação.');
+      }
+
       setProgressoOcr(100);
       setStatusOcrTexto('Leitura concluída com sucesso!');
 
-      const ocr = dadosResposta.dados;
       const tarifa = await obterTarifaPadrao();
       const ultMotorista = await obterUltimoMotorista();
-
       setTarifaUnitarioCentavos(tarifa);
-      setNumeroMapa(ocr.numeroMapa || '');
-      setMotorista(ultMotorista);
-      if (ocr.dataFolha && /^\d{4}-\d{2}-\d{2}$/.test(ocr.dataFolha)) {
-        setDataOperacao(ocr.dataFolha);
-      }
+      setTipoDocumentoLido(normalizado.tipoDocumento);
 
-      // Busca clientes conhecidos no catálogo local para respeitar decisões manuais/banimentos
-      const codigosExtraidos = (ocr.entregas || []).map((e: any) => String(e.codigoCliente).trim());
-      const clientesConhecidos = await db.catalogoClientes
-        .where('codigo')
-        .anyOf(codigosExtraidos)
-        .toArray();
+      // Coleta todos os códigos de todos os mapas para 1 única consulta no catálogo local
+      const todosCodigosSet = new Set<string>();
+      for (const m of normalizado.mapas) {
+        for (const ent of m.entregas) {
+          if (ent.codigoCliente) todosCodigosSet.add(ent.codigoCliente);
+        }
+      }
+      const todosCodigos = Array.from(todosCodigosSet);
+      const clientesConhecidos =
+        todosCodigos.length > 0
+          ? await db.catalogoClientes.where('codigo').anyOf(todosCodigos).toArray()
+          : [];
       const mapaCatalogo = new Map(clientesConhecidos.map(c => [c.codigo, c]));
 
-      // Aplica o Geofencing Lógico Pipa em cada entrega, mescla nome real da folha e bane rotas fora de Pipa
-      const entregasProcessadas: ItemEntregaProcessado[] = [];
       const clientesParaAtualizarNoCatalogo: any[] = [];
+      const codigosAtualizadosCatalogo = new Set<string>();
       const agoraTs = Date.now();
+      const dataHoje = formatarDataISO();
 
-      for (const ent of ocr.entregas || []) {
-        const codigoTrim = String(ent.codigoCliente).trim();
-        const doCatalogo = mapaCatalogo.get(codigoTrim);
-        const nomeLidoFolha = (ent.nomeCliente || ent.razaoSocial || ent.nome || '').trim();
-        const nomeMesclado = escolherMelhorNomeCliente(doCatalogo?.nome, nomeLidoFolha, codigoTrim);
-        const enderecoFinal = (ent.endereco || doCatalogo?.endereco || '').trim();
-        const bairroFinal = (ent.bairro || doCatalogo?.bairro || '').trim();
+      const rascunhos: MapaRevisaoRascunho[] = normalizado.mapas.map((mapaOcr, idx) => {
+        const isCadernoManual = normalizado.tipoDocumento === 'caderno_manual';
+        const entregasProcessadas: ItemEntregaProcessado[] = [];
 
-        const filtro = analisarPertenceAPipa(enderecoFinal, bairroFinal, doCatalogo);
+        for (const ent of mapaOcr.entregas) {
+          const codigoTrim = ent.codigoCliente.trim();
+          const doCatalogo = mapaCatalogo.get(codigoTrim);
+          const nomeMesclado = escolherMelhorNomeCliente(doCatalogo?.nome, ent.nomeCliente, codigoTrim);
 
-        // Banimento automático imediato quando identificar rota que não seja de Pipa,
-        // ou mesclagem imediata se o catálogo tinha nome genérico ("Cliente 999") e a folha trouxe o nome real
-        const nomeMelhorou =
-          !doCatalogo ||
-          (ehNomeGenericoCliente(doCatalogo.nome) && !ehNomeGenericoCliente(nomeMesclado));
-        const deveBanirAutomatico = !filtro.pertenceAPipa && doCatalogo?.pertenceAPipa !== false;
+          if (isCadernoManual) {
+            // Todo cliente anotado na folha manual é confirmado como pertencente a Pipa,
+            // mesmo que estivesse banido ou deletado anteriormente no catálogo.
+            const estavaBanido = doCatalogo?.pertenceAPipa === false;
+            const filtroManual: ResultadoFiltroPipa = {
+              pertenceAPipa: true,
+              motivo: estavaBanido
+                ? 'Confirmado na folha manual (reativado em Pipa)'
+                : doCatalogo
+                ? 'Cliente confirmado no catálogo de Pipa'
+                : 'Confirmado na folha manual de Pipa',
+              termoDetectado: 'CADERNO MANUAL',
+              segregadoParaRevisao: false,
+            };
 
-        if (deveBanirAutomatico || (nomeMelhorou && !ehNomeGenericoCliente(nomeMesclado))) {
-          clientesParaAtualizarNoCatalogo.push({
-            codigo: codigoTrim,
-            nome: nomeMesclado,
-            endereco: enderecoFinal || undefined,
-            bairro: bairroFinal || (filtro.pertenceAPipa ? 'PIPA' : ''),
-            pertenceAPipa: filtro.pertenceAPipa,
-            motivoBanimento: !filtro.pertenceAPipa
-              ? doCatalogo?.motivoBanimento || filtro.motivo
-              : undefined,
-            frequenciaUso: doCatalogo?.frequenciaUso || 0,
-            sincronizado: false,
-            deletado: false,
-            atualizadoEm: agoraTs,
-          });
+            entregasProcessadas.push({
+              codigoCliente: codigoTrim,
+              nomeCliente: nomeMesclado,
+              endereco: doCatalogo?.endereco || '',
+              bairro: doCatalogo?.bairro || 'PIPA',
+              pesoKg: ent.pesoKg,
+              temRetornavel: true,
+              filtroPipa: filtroManual,
+              selecionado: true,
+            });
+          } else {
+            const enderecoFinal = (ent.endereco || doCatalogo?.endereco || '').trim();
+            const bairroFinal = (ent.bairro || doCatalogo?.bairro || '').trim();
+            const filtro = analisarPertenceAPipa(enderecoFinal, bairroFinal, doCatalogo);
+
+            const nomeMelhorou =
+              !doCatalogo ||
+              (ehNomeGenericoCliente(doCatalogo.nome) && !ehNomeGenericoCliente(nomeMesclado));
+            const deveBanirAutomatico = !filtro.pertenceAPipa && doCatalogo?.pertenceAPipa !== false;
+
+            if (
+              !codigosAtualizadosCatalogo.has(codigoTrim) &&
+              (deveBanirAutomatico || (nomeMelhorou && !ehNomeGenericoCliente(nomeMesclado)))
+            ) {
+              codigosAtualizadosCatalogo.add(codigoTrim);
+              clientesParaAtualizarNoCatalogo.push({
+                codigo: codigoTrim,
+                nome: nomeMesclado,
+                endereco: enderecoFinal || undefined,
+                bairro: bairroFinal || (filtro.pertenceAPipa ? 'PIPA' : ''),
+                pertenceAPipa: filtro.pertenceAPipa,
+                motivoBanimento: !filtro.pertenceAPipa
+                  ? doCatalogo?.motivoBanimento || filtro.motivo
+                  : undefined,
+                frequenciaUso: doCatalogo?.frequenciaUso || 0,
+                sincronizado: false,
+                deletado: false,
+                atualizadoEm: agoraTs,
+              });
+            }
+
+            entregasProcessadas.push({
+              codigoCliente: codigoTrim,
+              nomeCliente: nomeMesclado,
+              endereco: enderecoFinal,
+              bairro: bairroFinal || (filtro.pertenceAPipa ? 'PIPA' : ''),
+              pesoKg: typeof ent.pesoKg === 'number' ? ent.pesoKg : undefined,
+              temRetornavel: Boolean(ent.temRetornavel),
+              filtroPipa: filtro,
+              selecionado: filtro.pertenceAPipa,
+            });
+          }
         }
 
-        entregasProcessadas.push({
-          codigoCliente: codigoTrim,
-          nomeCliente: nomeMesclado,
-          endereco: enderecoFinal,
-          bairro: bairroFinal || (filtro.pertenceAPipa ? 'PIPA' : ''),
-          pesoKg: typeof ent.pesoKg === 'number' ? ent.pesoKg : undefined,
-          temRetornavel: Boolean(ent.temRetornavel),
-          filtroPipa: filtro,
-          selecionado: filtro.pertenceAPipa,
-        });
-      }
+        const selecionados = entregasProcessadas.filter(e => e.selecionado);
+        let tipoCargaInicial: TipoCarga = 'retornavel';
+        if (!isCadernoManual && selecionados.length > 0) {
+          const temRetornaveis = selecionados.some(e => e.temRetornavel);
+          const temDescartaveis = selecionados.some(e => !e.temRetornavel);
+          if (temRetornaveis && temDescartaveis) {
+            tipoCargaInicial = 'mista';
+          } else if (temRetornaveis) {
+            tipoCargaInicial = 'retornavel';
+          } else {
+            tipoCargaInicial = 'descartavel';
+          }
+        }
+
+        const viagensLidas =
+          isCadernoManual &&
+          typeof mapaOcr.quantidadeViagens === 'number' &&
+          mapaOcr.quantidadeViagens >= 1;
+
+        const pesoPipaBloco = selecionados.reduce((acc, e) => acc + (e.pesoKg || 0), 0);
+        const viagensIniciais = viagensLidas
+          ? (mapaOcr.quantidadeViagens as number)
+          : calcularEstimativaFretes(tipoCargaInicial, pesoPipaBloco, tarifa).viagensSugeridas;
+
+        return {
+          localId: `ocr-${agoraTs}-${idx}`,
+          numeroMapa: mapaOcr.numeroMapa || '',
+          motorista: mapaOcr.motorista || ultMotorista,
+          dataOperacao: mapaOcr.dataOperacao || dataHoje,
+          tipoCarga: tipoCargaInicial,
+          quantidadeViagens: viagensIniciais,
+          viagensLidasDaFolha: viagensLidas,
+          teveRasura: mapaOcr.teveRasura,
+          observacaoOcr: mapaOcr.observacaoOcr,
+          itensEntregas: entregasProcessadas,
+        };
+      });
 
       if (clientesParaAtualizarNoCatalogo.length > 0) {
         try {
@@ -564,8 +674,8 @@ export function ScannerPromaxModal({
         }
       }
 
-      setItensEntregas(entregasProcessadas);
-      recalcularCargaEViagens(entregasProcessadas, undefined, tarifa);
+      setMapasRevisao(rascunhos);
+      setIndiceMapaAtivo(0);
 
       setTimeout(() => {
         setEtapa('revisao');
@@ -609,9 +719,10 @@ export function ScannerPromaxModal({
   };
 
   /**
-   * Adiciona ou corrige manualmente um cliente na folha
+   * Adiciona ou corrige manualmente um cliente no mapa ativo
    */
   const handleAdicionarClienteManual = async () => {
+    if (!mapaAtivo) return;
     const codLimpo = novoCodigoManual.trim();
     if (!codLimpo) {
       setErro('Informe o código do cliente.');
@@ -622,11 +733,11 @@ export function ScannerPromaxModal({
     setErro(null);
 
     const nomeFinal = novoNomeManual.trim() || `Cliente ${codLimpo}`;
-    const indexExistente = itensEntregas.findIndex(e => e.codigoCliente === codLimpo);
+    const indexExistente = mapaAtivo.itensEntregas.findIndex(e => e.codigoCliente === codLimpo);
 
     let novaLista: ItemEntregaProcessado[];
     if (indexExistente >= 0) {
-      novaLista = [...itensEntregas];
+      novaLista = [...mapaAtivo.itensEntregas];
       novaLista[indexExistente] = {
         ...novaLista[indexExistente],
         nomeCliente: nomeFinal,
@@ -654,10 +765,18 @@ export function ScannerPromaxModal({
         },
         selecionado: true,
       };
-      novaLista = [novoItem, ...itensEntregas];
+      novaLista = [novoItem, ...mapaAtivo.itensEntregas];
     }
 
-    setItensEntregas(novaLista);
+    const { tipoCarga: tipoRecalc, quantidadeViagens: viagensRecalc } =
+      calcularCargaEViagensParaLista(novaLista, mapaAtivo);
+
+    atualizarMapaAtivo(m => ({
+      ...m,
+      itensEntregas: novaLista,
+      tipoCarga: tipoRecalc,
+      quantidadeViagens: viagensRecalc,
+    }));
 
     // Salva ou atualiza no catálogo como cliente confirmado em Pipa
     try {
@@ -678,9 +797,6 @@ export function ScannerPromaxModal({
       console.warn('Erro ao atualizar cliente manual no catálogo:', err);
     }
 
-    // Recalcula tipo de carga e estimativa de viagens considerando peso e retornáveis
-    recalcularCargaEViagens(novaLista);
-
     setNovoCodigoManual('');
     setNovoNomeManual('');
     setSucessoAviso(`Cliente ${codLimpo} (${nomeFinal}) incluído na folha!`);
@@ -692,22 +808,31 @@ export function ScannerPromaxModal({
    */
   const handleRemoverItemEntrega = (idx: number, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (!mapaAtivo) return;
     dispararVibracao(30);
-    const novaLista = itensEntregas.filter((_, i) => i !== idx);
-    setItensEntregas(novaLista);
-    recalcularCargaEViagens(novaLista);
+    const novaLista = mapaAtivo.itensEntregas.filter((_, i) => i !== idx);
+    const { tipoCarga: tipoRecalc, quantidadeViagens: viagensRecalc } =
+      calcularCargaEViagensParaLista(novaLista, mapaAtivo);
+
+    atualizarMapaAtivo(m => ({
+      ...m,
+      itensEntregas: novaLista,
+      tipoCarga: tipoRecalc,
+      quantidadeViagens: viagensRecalc,
+    }));
   };
 
   /**
    * Alterna inclusão de um cliente:
-   * REGRA CRÍTICA: Os clientes que forem desmarcados/marcados como fora são AUTOMATICAMENTE BANIDOS no catálogo.
+   * Os clientes desmarcados pelo operador são AUTOMATICAMENTE BANIDOS no catálogo.
    */
   const handleToggleCliente = async (idx: number) => {
+    if (!mapaAtivo) return;
     dispararVibracao(25);
-    const item = itensEntregas[idx];
+    const item = mapaAtivo.itensEntregas[idx];
     const novoStatusSelecionado = !item.selecionado;
 
-    const novos = [...itensEntregas];
+    const novos = [...mapaAtivo.itensEntregas];
     novos[idx] = {
       ...novos[idx],
       selecionado: novoStatusSelecionado,
@@ -720,16 +845,22 @@ export function ScannerPromaxModal({
           : 'Marcado fora de Pipa no mapa (banido)',
       },
     };
-    setItensEntregas(novos);
-    recalcularCargaEViagens(novos);
 
-    // Banimento imediato ou liberação no catálogo de clientes
+    const { tipoCarga: tipoRecalc, quantidadeViagens: viagensRecalc } =
+      calcularCargaEViagensParaLista(novos, mapaAtivo);
+
+    atualizarMapaAtivo(m => ({
+      ...m,
+      itensEntregas: novos,
+      tipoCarga: tipoRecalc,
+      quantidadeViagens: viagensRecalc,
+    }));
+
     try {
       const codigo = item.codigoCliente;
       const clienteExistente = await db.catalogoClientes.get(codigo);
 
       if (!novoStatusSelecionado) {
-        // BANIMENTO AUTOMÁTICO IMEDIATO NO BANCO
         await db.catalogoClientes.put({
           codigo,
           nome: item.nomeCliente || clienteExistente?.nome || `Cliente ${codigo}`,
@@ -743,7 +874,6 @@ export function ScannerPromaxModal({
           atualizadoEm: Date.now(),
         });
       } else {
-        // RE-INCLUSÃO EM PIPA
         await db.catalogoClientes.put({
           codigo,
           nome: item.nomeCliente || clienteExistente?.nome || `Cliente ${codigo}`,
@@ -763,65 +893,120 @@ export function ScannerPromaxModal({
   };
 
   /**
-   * Salva o mapa revisado diretamente no caderno IndexedDB
+   * Remove um mapa do lote caso tenha sido lido a mais (mantém ao menos 1 mapa)
+   */
+  const handleRemoverMapaDoLote = (idx: number, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (mapasRevisao.length <= 1) return;
+    dispararVibracao(30);
+    setMapasRevisao(prev => prev.filter((_, i) => i !== idx));
+    setIndiceMapaAtivo(prevIdx => {
+      if (prevIdx >= idx && prevIdx > 0) return prevIdx - 1;
+      return prevIdx;
+    });
+  };
+
+  /**
+   * Salva todos os mapas revisados no caderno IndexedDB
    */
   const handleSalvarNoCaderno = async () => {
-    if (!numeroMapa.trim()) {
-      setErro('Informe o número do mapa.');
+    if (mapasRevisao.length === 0) return;
+
+    const idxSemNumero = mapasRevisao.findIndex(m => !m.numeroMapa.trim());
+    if (idxSemNumero !== -1) {
+      setIndiceMapaAtivo(idxSemNumero);
+      setErro(`Informe o número do mapa para o ${idxSemNumero + 1}º caminhão.`);
       return;
     }
 
-    const clientesSelecionados = itensEntregas.filter(e => e.selecionado);
-    const codigosClientes = clientesSelecionados.map(e => e.codigoCliente);
-
-    const pesoPipaKg = clientesSelecionados.reduce((acc, e) => acc + (e.pesoKg || 0), 0);
-
     dispararVibracao(60);
     setIsProcessando(true);
+    setErro(null);
 
     try {
-      // 1. Assegura que todos os clientes que ficaram desmarcados fiquem gravados como banidos com nome real
-      for (const ent of itensEntregas) {
-        const existente = await db.catalogoClientes.get(ent.codigoCliente);
-        const nomeReal = escolherMelhorNomeCliente(existente?.nome, ent.nomeCliente, ent.codigoCliente);
-        if (!ent.selecionado) {
-          await db.catalogoClientes.put({
-            codigo: ent.codigoCliente,
-            nome: nomeReal,
-            endereco: ent.endereco || existente?.endereco || '',
-            bairro: ent.bairro || existente?.bairro || '',
-            pertenceAPipa: false,
-            motivoBanimento: ent.filtroPipa?.motivo || existente?.motivoBanimento || 'Marcado fora de Pipa no mapa',
-            frequenciaUso: existente?.frequenciaUso || 0,
-            sincronizado: false,
-            deletado: false,
-            atualizadoEm: Date.now(),
-          });
+      let ultimoMapaSalvo: MapaEntrega | null = null;
+      const isCadernoManual = tipoDocumentoLido === 'caderno_manual';
+
+      for (const rascunho of mapasRevisao) {
+        const clientesSelecionados = rascunho.itensEntregas.filter(e => e.selecionado);
+        const codigosClientes = clientesSelecionados.map(e => e.codigoCliente);
+        const pesoPipaKg = clientesSelecionados.reduce((acc, e) => acc + (e.pesoKg || 0), 0);
+
+        // Na folha manual, todo cliente mantido como selecionado é definitivamente de Pipa:
+        // reativa no catálogo se antes estava banido ou deletado.
+        if (isCadernoManual) {
+          for (const ent of clientesSelecionados) {
+            const existente = await db.catalogoClientes.get(ent.codigoCliente);
+            if (existente && (existente.pertenceAPipa === false || existente.deletado)) {
+              await db.catalogoClientes.update(ent.codigoCliente, {
+                pertenceAPipa: true,
+                motivoBanimento: undefined,
+                deletado: false,
+                sincronizado: false,
+                atualizadoEm: Date.now(),
+              });
+            }
+          }
         }
+
+        for (const ent of rascunho.itensEntregas) {
+          if (!ent.selecionado) {
+            const banidoExplicitamente =
+              !isCadernoManual || ent.filtroPipa?.termoDetectado === 'BANIDO MANUAL';
+            if (banidoExplicitamente) {
+              const existente = await db.catalogoClientes.get(ent.codigoCliente);
+              const nomeReal = escolherMelhorNomeCliente(
+                existente?.nome,
+                ent.nomeCliente,
+                ent.codigoCliente
+              );
+              await db.catalogoClientes.put({
+                codigo: ent.codigoCliente,
+                nome: nomeReal,
+                endereco: ent.endereco || existente?.endereco || '',
+                bairro: ent.bairro || existente?.bairro || '',
+                pertenceAPipa: false,
+                motivoBanimento:
+                  ent.filtroPipa?.motivo ||
+                  existente?.motivoBanimento ||
+                  'Marcado fora de Pipa no mapa',
+                frequenciaUso: existente?.frequenciaUso || 0,
+                sincronizado: false,
+                deletado: false,
+                atualizadoEm: Date.now(),
+              });
+            }
+          }
+        }
+
+        const obsBase = isCadernoManual
+          ? `Leitura Inteligente Caderno Manual (${clientesSelecionados.length} clientes)`
+          : `Leitura Inteligente OCR Promax (${clientesSelecionados.length} clientes em Pipa)`;
+
+        ultimoMapaSalvo = await criarMapa({
+          numeroMapa: rascunho.numeroMapa.trim(),
+          motorista: (rascunho.motorista || 'DIOGO').trim().toUpperCase(),
+          dataOperacao: rascunho.dataOperacao || formatarDataISO(),
+          tipoCarga: rascunho.tipoCarga,
+          quantidadeViagens: rascunho.quantidadeViagens,
+          valorUnitarioCentavos: tarifaUnitarioCentavos,
+          codigosClientes,
+          clientesDetalhados: clientesSelecionados.map(c => ({
+            codigo: c.codigoCliente,
+            nome: c.nomeCliente,
+            endereco: c.endereco,
+            bairro: c.bairro,
+            pesoKg: c.pesoKg,
+            temRetornavel: c.temRetornavel,
+          })),
+          pesoTotalPipaKg: pesoPipaKg > 0 ? pesoPipaKg : undefined,
+          observacoes: obsBase,
+        });
       }
 
-      // 2. Cria o Mapa no Caderno com clientes detalhados
-      const novoMapa = await criarMapa({
-        numeroMapa: numeroMapa.trim(),
-        motorista: motorista.trim().toUpperCase(),
-        dataOperacao,
-        tipoCarga,
-        quantidadeViagens,
-        valorUnitarioCentavos: tarifaUnitarioCentavos,
-        codigosClientes,
-        clientesDetalhados: clientesSelecionados.map(c => ({
-          codigo: c.codigoCliente,
-          nome: c.nomeCliente,
-          endereco: c.endereco,
-          bairro: c.bairro,
-          pesoKg: c.pesoKg,
-          temRetornavel: c.temRetornavel,
-        })),
-        pesoTotalPipaKg: pesoPipaKg > 0 ? pesoPipaKg : undefined,
-        observacoes: `Leitura Inteligente OCR Promax (${clientesSelecionados.length} clientes em Pipa)`,
-      });
-
-      aoMapaCriado(novoMapa);
+      if (ultimoMapaSalvo) {
+        aoMapaCriado(ultimoMapaSalvo);
+      }
       aoFechar();
     } catch (err: any) {
       setErro(err.message || 'Falha ao salvar mapa no caderno.');
@@ -830,9 +1015,27 @@ export function ScannerPromaxModal({
     }
   };
 
-  const valorTotalPrevisto = calcularTotalCentavos(quantidadeViagens, tarifaUnitarioCentavos);
-  const totalPipa = itensEntregas.filter(e => e.filtroPipa.pertenceAPipa).length;
-  const totalForaPipa = itensEntregas.length - totalPipa;
+  const itensAtivos = mapaAtivo?.itensEntregas || [];
+  const totalForaPipa = itensAtivos.filter(e => !e.selecionado).length;
+  const valorTotalPrevisto = calcularTotalCentavos(
+    mapaAtivo?.quantidadeViagens || 0,
+    tarifaUnitarioCentavos
+  );
+
+  const totalViagensLote = mapasRevisao.reduce((acc, m) => acc + m.quantidadeViagens, 0);
+  const totalValorLote = calcularTotalCentavos(totalViagensLote, tarifaUnitarioCentavos);
+
+  const outrosMapasMesmaDataNoLote = mapasRevisao.filter(
+    (m, idx) => idx !== indiceMapaAtivo && m.dataOperacao === mapaAtivo?.dataOperacao
+  );
+
+  const numeroAtivoDigitos = (mapaAtivo?.numeroMapa || '').replace(/\D/g, '');
+  const duplicadoNoBanco = Boolean(
+    numeroAtivoDigitos &&
+      outrosMapasNoDia?.some(
+        m => m.numeroMapa.replace(/\D/g, '') === numeroAtivoDigitos
+      )
+  );
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -841,11 +1044,19 @@ export function ScannerPromaxModal({
         <div className="px-4 py-3.5 border-b border-zinc-800 flex items-center justify-between">
           <div>
             <h2 className="text-base font-bold text-white">
-              {etapa === 'captura' ? 'Escanear Folha da Ambev' : `Revisar Mapa ${numeroMapa}`}
+              {etapa === 'captura'
+                ? 'Escanear Folha (Promax ou Caderno)'
+                : mapasRevisao.length > 1
+                ? `Revisar ${mapasRevisao.length} Mapas encontrados`
+                : `Revisar Mapa ${mapaAtivo?.numeroMapa || '...'}`}
             </h2>
             <p className="text-xs text-zinc-400">
               {etapa === 'captura'
-                ? 'Envie as fotos da relação de entregas para leitura automática'
+                ? 'Fotografe a folha impressa da Ambev ou a página do caderno manual'
+                : mapasRevisao.length > 1
+                ? 'Toque em cada caminhão abaixo para conferir antes de salvar'
+                : tipoDocumentoLido === 'caderno_manual'
+                ? 'Caderno manual reconhecido • Confirme viagens e clientes'
                 : 'Confirme as viagens e os clientes de Pipa'}
             </p>
           </div>
@@ -886,6 +1097,47 @@ export function ScannerPromaxModal({
               className="hidden"
             />
 
+            {/* SELETOR DE TIPO DE FOLHA (AUTOMÁTICO / PROMAX / CADERNO MANUAL) */}
+            <div className="bg-[#101013] border border-zinc-800 p-2 rounded-2xl space-y-1.5">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[11px] font-semibold text-zinc-400 flex items-center gap-1.5">
+                  <FileText className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Tipo de folha</span>
+                </span>
+                <span className="text-[10px] text-zinc-500">
+                  {tipoFolha === 'auto'
+                    ? 'Detecta automaticamente'
+                    : tipoFolha === 'promax'
+                    ? 'Relatório impresso Ambev'
+                    : 'Folha escrita à mão'}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {[
+                  { id: 'auto' as TipoFolhaOcr, label: 'Automático' },
+                  { id: 'promax' as TipoFolhaOcr, label: 'Promax' },
+                  { id: 'caderno_manual' as TipoFolhaOcr, label: 'Caderno Manual' },
+                ].map(opt => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={isProcessando}
+                    onClick={() => {
+                      dispararVibracao(20);
+                      setTipoFolha(opt.id);
+                    }}
+                    className={`py-2 px-2 rounded-xl text-xs font-bold transition ${
+                      tipoFolha === opt.id
+                        ? 'bg-emerald-600 text-white shadow'
+                        : 'bg-[#18181D] text-zinc-400 hover:text-zinc-200 border border-zinc-800'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {/* PAINEL DE PROGRESSO EM TEMPO REAL DURANTE O PROCESSAMENTO OCR */}
             {isProcessando && (
               <div className="bg-[#141418] border border-emerald-500/50 rounded-2xl p-4 space-y-3 shadow-xl animate-in fade-in duration-200">
@@ -893,7 +1145,7 @@ export function ScannerPromaxModal({
                   <div className="flex items-center gap-2">
                     <Sparkles className="w-5 h-5 text-amber-400 animate-spin" />
                     <span className="text-xs font-black text-white uppercase tracking-wider">
-                      Leitura de Folha Promax (IA)
+                      Lendo folha (Promax / Caderno)
                     </span>
                   </div>
                   <span className="text-xs font-mono font-bold text-amber-400 bg-amber-950/70 border border-amber-800 px-2 py-0.5 rounded-lg flex items-center gap-1">
@@ -1065,52 +1317,156 @@ export function ScannerPromaxModal({
           </div>
         )}
 
-        {/* ETAPA 2: REVISÃO DOS DADOS EXTRAÍDOS & FILTRO PIPA */}
-        {etapa === 'revisao' && (
+        {/* ETAPA 2: REVISÃO DOS DADOS EXTRAÍDOS (SUPORTA 1 OU MÚLTIPLOS MAPAS) */}
+        {etapa === 'revisao' && mapaAtivo && (
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
-            {/* AVISO QUANDO JÁ EXISTEM OUTROS CAMINHÕES NESTA MESMA DATA */}
-            {outrosMapasNoDia && outrosMapasNoDia.length > 0 && (
-              <div className="bg-amber-500/10 border border-amber-500/30 p-3 rounded-2xl text-xs text-amber-200 flex items-start gap-2.5">
-                <Truck className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-bold text-amber-300">
-                    {outrosMapasNoDia.length === 1
-                      ? `Já existe 1 outro caminhão nesta data (${outrosMapasNoDia[0].numeroMapa} - ${outrosMapasNoDia[0].motorista}):`
-                      : `Já existem ${outrosMapasNoDia.length} caminhões registrados nesta data:`}
-                  </span>
-                  <div className="text-[11px] text-zinc-300 space-y-0.5 mt-1">
-                    {outrosMapasNoDia.map((m, idx) => (
-                      <div key={m.id} className="font-mono">
-                        • Caminhão #{idx + 1}: Mapa <strong>{m.numeroMapa}</strong> ({m.motorista}) — {m.quantidadeViagens}v
+            {/* SELETOR DE CAMINHÕES/MAPAS QUANDO HOUVER MAIS DE 1 NA MESMA FOTO */}
+            {mapasRevisao.length > 1 && (
+              <div className="space-y-1.5">
+                <span className="block text-[11px] font-semibold text-zinc-400">
+                  Caminhões encontrados na folha ({mapasRevisao.length}):
+                </span>
+                <div className="flex items-center gap-2 overflow-x-auto sm:flex-wrap pb-1">
+                  {mapasRevisao.map((m, idx) => {
+                    const ativo = idx === indiceMapaAtivo;
+                    return (
+                      <div
+                        key={m.localId}
+                        onClick={() => {
+                          dispararVibracao(20);
+                          setIndiceMapaAtivo(idx);
+                          setErro(null);
+                        }}
+                        className={`shrink-0 flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer transition ${
+                          ativo
+                            ? 'bg-emerald-950/70 border-emerald-500 text-white'
+                            : 'bg-[#101013] border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        <span className="font-mono text-amber-400">#{idx + 1}</span>
+                        <span>
+                          Mapa {m.numeroMapa || '?'} • {m.motorista || 'MOTORISTA'} ({m.quantidadeViagens}v)
+                        </span>
+                        {m.teveRasura && (
+                          <span
+                            title="Rasura detectada neste bloco"
+                            className="w-4 h-4 rounded-full bg-amber-500 text-black text-[10px] font-black flex items-center justify-center"
+                          >
+                            !
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={e => handleRemoverMapaDoLote(idx, e)}
+                          title="Remover este mapa do lote"
+                          className="p-0.5 text-zinc-500 hover:text-rose-400"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
                       </div>
-                    ))}
-                  </div>
-                  <p className="text-[10px] text-zinc-400 pt-1">
-                    Este novo mapa será somado como o <strong>Caminhão #{outrosMapasNoDia.length + 1}</strong> do dia.
-                  </p>
+                    );
+                  })}
                 </div>
               </div>
             )}
 
-            {/* LINHA 1: MAPA, MOTORISTA E DATA */}
-            <div className="grid grid-cols-3 gap-2">
+            {/* ALERTA DE RASURA DETECTADA */}
+            {mapaAtivo.teveRasura && (
+              <div className="bg-amber-950/40 border border-amber-600/50 p-3 rounded-xl text-xs text-amber-200 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-bold text-amber-300 block">
+                    Rasura detectada na folha — confira os códigos e as viagens
+                  </span>
+                  {mapaAtivo.observacaoOcr && (
+                    <span className="text-[11px] text-amber-200/80 block mt-0.5">
+                      {mapaAtivo.observacaoOcr}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* AVISO DE DUPLICIDADE NO BANCO NA MESMA DATA */}
+            {duplicadoNoBanco && (
+              <div className="bg-rose-950/40 border border-rose-700/60 p-3 rounded-xl text-xs text-rose-200 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                <span>
+                  Mapa <strong className="font-mono">{mapaAtivo.numeroMapa}</strong> já cadastrado nesta data — verifique para não duplicar.
+                </span>
+              </div>
+            )}
+
+            {/* AVISO QUANDO JÁ EXISTEM OUTROS CAMINHÕES NESTA MESMA DATA */}
+            {((outrosMapasNoDia && outrosMapasNoDia.length > 0) ||
+              outrosMapasMesmaDataNoLote.length > 0) && (
+              <div className="bg-amber-500/10 border border-amber-500/30 p-3 rounded-2xl text-xs text-amber-200 flex items-start gap-2.5">
+                <Truck className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-bold text-amber-300">
+                    Outros caminhões nesta data ({mapaAtivo.dataOperacao.split('-').reverse().join('/')}):
+                  </span>
+                  <div className="text-[11px] text-zinc-300 space-y-0.5 mt-1">
+                    {outrosMapasNoDia?.map(m => (
+                      <div key={m.id} className="font-mono">
+                        • Salvo: Mapa <strong>{m.numeroMapa}</strong> ({m.motorista}) — {m.quantidadeViagens}v
+                      </div>
+                    ))}
+                    {outrosMapasMesmaDataNoLote.map(m => (
+                      <div key={m.localId} className="font-mono text-emerald-300">
+                        • Nesta folha: Mapa <strong>{m.numeroMapa || '?'}</strong> ({m.motorista}) — {m.quantidadeViagens}v
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* LINHA 1: MAPA, DATA E MOTORISTA */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div className="col-span-1">
-                <label className="block text-[11px] font-bold text-zinc-400 uppercase">Mapa</label>
+                <label className="block text-[11px] font-bold text-zinc-400 uppercase mb-1">
+                  Mapa
+                </label>
                 <input
                   type="text"
-                  value={numeroMapa}
-                  onChange={e => setNumeroMapa(e.target.value)}
-                  className="w-full bg-[#101013] border border-zinc-700 rounded-xl px-2.5 py-2 font-mono font-bold text-sm text-white"
+                  inputMode="numeric"
+                  value={mapaAtivo.numeroMapa}
+                  onChange={e =>
+                    atualizarMapaAtivo(m => ({ ...m, numeroMapa: e.target.value }))
+                  }
+                  className="w-full bg-[#101013] border border-zinc-700 rounded-xl px-2.5 py-2 font-mono font-bold text-sm text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div className="col-span-1">
+                <label className="block text-[11px] font-bold text-zinc-400 uppercase mb-1">
+                  Data
+                </label>
+                <input
+                  type="date"
+                  value={mapaAtivo.dataOperacao}
+                  onChange={e =>
+                    atualizarMapaAtivo(m => ({ ...m, dataOperacao: e.target.value }))
+                  }
+                  className="w-full bg-[#101013] border border-zinc-700 rounded-xl px-2 py-2 text-xs font-bold text-white focus:outline-none focus:border-emerald-500"
                 />
               </div>
 
               <div className="col-span-2">
-                <label className="block text-[11px] font-bold text-zinc-400 uppercase">Motorista</label>
+                <label className="block text-[11px] font-bold text-zinc-400 uppercase mb-1">
+                  Motorista
+                </label>
                 <input
                   type="text"
-                  value={motorista}
-                  onChange={e => setMotorista(e.target.value.toUpperCase())}
-                  className="w-full bg-[#101013] border border-zinc-700 rounded-xl px-2.5 py-2 text-sm font-bold text-white uppercase"
+                  value={mapaAtivo.motorista}
+                  onChange={e =>
+                    atualizarMapaAtivo(m => ({
+                      ...m,
+                      motorista: e.target.value.toUpperCase(),
+                    }))
+                  }
+                  className="w-full bg-[#101013] border border-zinc-700 rounded-xl px-2.5 py-2 text-sm font-bold text-white uppercase focus:outline-none focus:border-emerald-500"
                 />
               </div>
             </div>
@@ -1121,104 +1477,121 @@ export function ScannerPromaxModal({
                 Tipo de Carga
               </label>
               <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    dispararVibracao(25);
-                    setTipoCarga('retornavel');
-                    recalcularCargaEViagens(itensEntregas, 'retornavel');
-                  }}
-                  className={`flex flex-col items-center justify-center gap-1 p-2 rounded-xl border text-xs font-bold transition ${
-                    tipoCarga === 'retornavel'
-                      ? 'bg-amber-950/70 border-amber-500 text-amber-300 ring-1 ring-amber-500'
-                      : 'bg-[#101013] border-zinc-800 text-zinc-400'
-                  }`}
-                >
-                  <Beer className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Retornável (4v+)</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    dispararVibracao(25);
-                    setTipoCarga('descartavel');
-                    recalcularCargaEViagens(itensEntregas, 'descartavel');
-                  }}
-                  className={`flex flex-col items-center justify-center gap-1 p-2 rounded-xl border text-xs font-bold transition ${
-                    tipoCarga === 'descartavel'
-                      ? 'bg-sky-950/70 border-sky-500 text-sky-300 ring-1 ring-sky-500'
-                      : 'bg-[#101013] border-zinc-800 text-zinc-400'
-                  }`}
-                >
-                  <Package className="w-3.5 h-3.5 text-sky-400" />
-                  <span>Descartável (2v+)</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    dispararVibracao(25);
-                    setTipoCarga('mista');
-                    recalcularCargaEViagens(itensEntregas, 'mista');
-                  }}
-                  className={`flex flex-col items-center justify-center gap-1 p-2 rounded-xl border text-xs font-bold transition ${
-                    tipoCarga === 'mista'
-                      ? 'bg-purple-950/70 border-purple-500 text-purple-300 ring-1 ring-purple-500'
-                      : 'bg-[#101013] border-zinc-800 text-zinc-400'
-                  }`}
-                >
-                  <Layers className="w-3.5 h-3.5 text-purple-400" />
-                  <span>Mista (4v+)</span>
-                </button>
+                {(
+                  [
+                    {
+                      id: 'retornavel' as TipoCarga,
+                      label: mapaAtivo.viagensLidasDaFolha ? 'Retornável' : 'Retornável (4v+)',
+                      icon: Beer,
+                      activeClass: 'bg-amber-950/70 border-amber-500 text-amber-300 ring-1 ring-amber-500',
+                      iconClass: 'text-amber-400',
+                    },
+                    {
+                      id: 'descartavel' as TipoCarga,
+                      label: mapaAtivo.viagensLidasDaFolha ? 'Descartável' : 'Descartável (2v+)',
+                      icon: Package,
+                      activeClass: 'bg-sky-950/70 border-sky-500 text-sky-300 ring-1 ring-sky-500',
+                      iconClass: 'text-sky-400',
+                    },
+                    {
+                      id: 'mista' as TipoCarga,
+                      label: mapaAtivo.viagensLidasDaFolha ? 'Mista' : 'Mista (4v+)',
+                      icon: Layers,
+                      activeClass: 'bg-purple-950/70 border-purple-500 text-purple-300 ring-1 ring-purple-500',
+                      iconClass: 'text-purple-400',
+                    },
+                  ] as const
+                ).map(opt => {
+                  const Icone = opt.icon;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        dispararVibracao(25);
+                        const { tipoCarga: tipoRecalc, quantidadeViagens: viagensRecalc } =
+                          calcularCargaEViagensParaLista(mapaAtivo.itensEntregas, mapaAtivo, opt.id);
+                        atualizarMapaAtivo(m => ({
+                          ...m,
+                          tipoCarga: tipoRecalc,
+                          quantidadeViagens: viagensRecalc,
+                        }));
+                      }}
+                      className={`flex flex-col items-center justify-center gap-1 p-2 rounded-xl border text-xs font-bold transition ${
+                        mapaAtivo.tipoCarga === opt.id
+                          ? opt.activeClass
+                          : 'bg-[#101013] border-zinc-800 text-zinc-400'
+                      }`}
+                    >
+                      <Icone className={`w-3.5 h-3.5 ${opt.iconClass}`} />
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            {/* LINHA 3: STEPPER GIGANTE DE VIAGENS SUGERIDAS */}
+            {/* LINHA 3: STEPPER GIGANTE DE VIAGENS */}
             <div className="bg-[#121215] border border-zinc-800 p-3 rounded-2xl space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-zinc-300 uppercase">
-                  Viagens Estimadas ({tipoCarga})
+                  {mapaAtivo.viagensLidasDaFolha
+                    ? 'Viagens da Folha Manual'
+                    : `Viagens Estimadas (${mapaAtivo.tipoCarga})`}
                 </span>
                 <span className="text-[11px] text-zinc-400">
                   {formatarMoeda(tarifaUnitarioCentavos)}/v
                 </span>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 bg-zinc-900/90 border border-zinc-800 px-2.5 py-1.5 rounded-xl text-[11px]">
-                <span className="text-amber-300 font-medium">
-                  Estimativa: <strong className="font-mono">{estimativaFrete.resumo}</strong> ({formatarMoeda(estimativaFrete.valorEstimadoCentavos)})
-                </span>
-                {quantidadeViagens !== estimativaFrete.viagensSugeridas && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      dispararVibracao(25);
-                      setQuantidadeViagens(estimativaFrete.viagensSugeridas);
-                    }}
-                    className="px-2 py-0.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 font-bold transition"
-                  >
-                    Aplicar {estimativaFrete.viagensSugeridas}v
-                  </button>
-                )}
-              </div>
+              {mapaAtivo.viagensLidasDaFolha ? (
+                <div className="flex items-center justify-between gap-2 bg-emerald-950/40 border border-emerald-800/50 px-2.5 py-1.5 rounded-xl text-[11px]">
+                  <span className="text-emerald-300 font-medium">
+                    Lido da folha manual (ajuste nos botões abaixo se precisar)
+                  </span>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-zinc-900/90 border border-zinc-800 px-2.5 py-1.5 rounded-xl text-[11px]">
+                  <span className="text-amber-300 font-medium">
+                    Estimativa: <strong className="font-mono">{estimativaFrete.resumo}</strong> ({formatarMoeda(estimativaFrete.valorEstimadoCentavos)})
+                  </span>
+                  {mapaAtivo.quantidadeViagens !== estimativaFrete.viagensSugeridas && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        dispararVibracao(25);
+                        atualizarMapaAtivo(m => ({
+                          ...m,
+                          quantidadeViagens: estimativaFrete.viagensSugeridas,
+                        }));
+                      }}
+                      className="px-2 py-0.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 font-bold transition"
+                    >
+                      Aplicar {estimativaFrete.viagensSugeridas}v
+                    </button>
+                  )}
+                </div>
+              )}
 
               <div className="flex items-center justify-between gap-3 bg-[#1c1c21] p-2 rounded-xl border border-zinc-700">
                 <button
                   type="button"
-                  disabled={quantidadeViagens <= 1}
+                  disabled={mapaAtivo.quantidadeViagens <= 1}
                   onClick={() => {
                     dispararVibracao(35);
-                    setQuantidadeViagens(v => Math.max(1, v - 1));
+                    atualizarMapaAtivo(m => ({
+                      ...m,
+                      quantidadeViagens: Math.max(1, m.quantidadeViagens - 1),
+                    }));
                   }}
-                  className="w-12 h-12 flex items-center justify-center bg-zinc-800 hover:bg-zinc-700 text-amber-300 rounded-xl"
+                  className="w-12 h-12 flex items-center justify-center bg-zinc-800 hover:bg-zinc-700 disabled:opacity-40 text-amber-300 rounded-xl"
                 >
                   <Minus className="w-5 h-5" />
                 </button>
 
                 <div className="text-center">
                   <div className="text-2xl font-black text-amber-400 font-mono">
-                    {quantidadeViagens} VIAGENS
+                    {mapaAtivo.quantidadeViagens} {mapaAtivo.quantidadeViagens === 1 ? 'VIAGEM' : 'VIAGENS'}
                   </div>
                   <div className="text-xs font-bold text-emerald-400 font-mono">
                     = {formatarMoeda(valorTotalPrevisto)}
@@ -1229,7 +1602,10 @@ export function ScannerPromaxModal({
                   type="button"
                   onClick={() => {
                     dispararVibracao(35);
-                    setQuantidadeViagens(v => v + 1);
+                    atualizarMapaAtivo(m => ({
+                      ...m,
+                      quantidadeViagens: Math.min(50, m.quantidadeViagens + 1),
+                    }));
                   }}
                   className="w-12 h-12 flex items-center justify-center bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl"
                 >
@@ -1238,10 +1614,12 @@ export function ScannerPromaxModal({
               </div>
             </div>
 
-            {/* ALERTA DE GEOFENCING E BANIMENTO AUTOMÁTICO */}
+            {/* ALERTA DE CLIENTES SELECIONADOS */}
             <div className="bg-emerald-950/40 border border-emerald-800/50 p-3 rounded-2xl text-xs space-y-1">
               <div className="flex items-center justify-between font-bold text-emerald-300">
-                <span>Clientes de Pipa Selecionados: {itensEntregas.filter(e => e.selecionado).length}</span>
+                <span>
+                  Clientes de Pipa Selecionados: {itensAtivos.filter(e => e.selecionado).length}
+                </span>
                 {totalForaPipa > 0 && (
                   <span className="text-amber-400 text-[11px]">
                     {totalForaPipa} fora / banido(s)
@@ -1249,7 +1627,9 @@ export function ScannerPromaxModal({
                 )}
               </div>
               <p className="text-[11px] text-zinc-400 leading-relaxed">
-                Apenas entregas na vila de Pipa são computadas. <strong>Toque em um cliente para desmarcar:</strong> ele será automaticamente banido no banco para não entrar em nenhum mapa futuro.
+                {tipoDocumentoLido === 'caderno_manual'
+                  ? 'Todos os clientes anotados na folha manual são confirmados automaticamente em Pipa. Nomes preenchidos pelo seu catálogo.'
+                  : 'Apenas entregas na vila de Pipa são computadas. Toque em um cliente para desmarcar e bani-lo de mapas futuros.'}
               </p>
             </div>
 
@@ -1326,7 +1706,7 @@ export function ScannerPromaxModal({
 
             {/* LISTA DE ENTREGAS COM TOGGLE MANUAL E BANIMENTO AUTOMÁTICO */}
             <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
-              {itensEntregas.map((ent, idx) => (
+              {itensAtivos.map((ent, idx) => (
                 <div
                   key={`${ent.codigoCliente}-${idx}`}
                   onClick={() => handleToggleCliente(idx)}
@@ -1351,7 +1731,9 @@ export function ScannerPromaxModal({
                         <span className="truncate">{ent.nomeCliente}</span>
                       </div>
                       <div className="text-[10px] text-zinc-400 truncate flex items-center gap-1">
-                        <span>{ent.endereco} • {ent.bairro}</span>
+                        <span>
+                          {ent.endereco ? `${ent.endereco} • ${ent.bairro}` : ent.bairro || 'PIPA'}
+                        </span>
                         {ent.temRetornavel && (
                           <span className="text-[9px] text-amber-400 font-bold bg-amber-950/60 px-1 rounded">RET</span>
                         )}
@@ -1414,7 +1796,7 @@ export function ScannerPromaxModal({
                   <span>
                     {fotosBase64.length === 0
                       ? 'AGUARDANDO FOTOGRAFAR FOLHA 1'
-                      : `CONCLUÍDO (${fotosBase64.length} FOLHA${fotosBase64.length > 1 ? 'S' : ''}) — PROCESSAR MAPA`}
+                      : `CONCLUÍDO (${fotosBase64.length} FOLHA${fotosBase64.length > 1 ? 'S' : ''}) — PROCESSAR`}
                   </span>
                 </>
               )}
@@ -1427,7 +1809,11 @@ export function ScannerPromaxModal({
               className="w-full min-h-[56px] bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 disabled:opacity-40 text-white font-black text-sm rounded-2xl flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/40 transition"
             >
               <Check className="w-5 h-5" />
-              <span>SALVAR NO CADERNO ({quantidadeViagens}V • {formatarMoeda(valorTotalPrevisto)})</span>
+              <span>
+                {mapasRevisao.length > 1
+                  ? `SALVAR ${mapasRevisao.length} MAPAS (${totalViagensLote}V • ${formatarMoeda(totalValorLote)})`
+                  : `SALVAR NO CADERNO (${mapaAtivo?.quantidadeViagens || 0}V • ${formatarMoeda(valorTotalPrevisto)})`}
+              </span>
             </button>
           )}
         </div>

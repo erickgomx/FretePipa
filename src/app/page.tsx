@@ -421,7 +421,7 @@ export default function CadernoPage() {
           <div>
             <h3 className="text-sm font-bold text-white">Nenhum mapa registrado</h3>
             <p className="text-xs text-zinc-400 mt-1 max-w-xs mx-auto">
-              Use os botões acima para lançar manualmente ou escanear a folha da Ambev.
+              Use os botões acima para lançar manualmente ou escanear uma folha (Promax ou caderno manual).
             </p>
           </div>
           <button
@@ -471,7 +471,7 @@ export default function CadernoPage() {
       {/* MODAL DE CÂMERA COM FLASH ATIVADO POR PADRÃO */}
       {cameraFlashAberto && (
         <CameraComFlashModal
-          titulo="Fotografar Folha Promax"
+          titulo="Fotografar Folha (Promax ou Caderno)"
           aoFechar={() => setCameraFlashAberto(false)}
           aoCapturar={imgBase64 => {
             setCameraFlashAberto(false);

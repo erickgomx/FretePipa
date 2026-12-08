@@ -73,11 +73,15 @@ export async function runGeminiMultimodalOcr({
   systemPrompt,
   promptText,
   imagensBase64,
+  modelosPrioritarios = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'],
+  timeoutMs = 28000,
 }: {
   apiKey: string;
   systemPrompt: string;
   promptText: string;
   imagensBase64: string[];
+  modelosPrioritarios?: string[];
+  timeoutMs?: number;
 }): Promise<any> {
   const ai = new GoogleGenAI({ apiKey });
   const parsedImages = parseBase64Images(imagensBase64);
@@ -91,14 +95,12 @@ export async function runGeminiMultimodalOcr({
 
   let ultimoErro: any = null;
 
-  // 1ª ESTRATÉGIA (ULTRA-RÁPIDA): models.generateContent com gemini-3.5-flash-lite (prioridade máxima)
-  const modelosPrioritarios = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
-
+  // 1ª ESTRATÉGIA: models.generateContent na ordem configurada
   for (const modelo of modelosPrioritarios) {
     // Tentativa A: com thinkingLevel minimal (desliga o thinking demorado para OCR instantâneo)
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 28000);
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
       const response = await ai.models.generateContent({
         model: modelo,
@@ -130,7 +132,7 @@ export async function runGeminiMultimodalOcr({
       // Se foi erro de parâmetro no thinkingConfig, tenta sem ele rapidamente
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 28000);
+        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
         const responseSemThinking = await ai.models.generateContent({
           model: modelo,
@@ -161,8 +163,8 @@ export async function runGeminiMultimodalOcr({
     }
   }
 
-  // 2ª ESTRATÉGIA (FALLBACK): Interactions API (se models.generateContent falhar em ambos)
-  for (const modelo of ['gemini-3.5-flash-lite', 'gemini-3.8-flash']) {
+  // 2ª ESTRATÉGIA (FALLBACK): Interactions API (se models.generateContent falhar)
+  for (const modelo of modelosPrioritarios) {
     try {
       const inputItems: any[] = [
         ...parsedImages.map(img => ({
